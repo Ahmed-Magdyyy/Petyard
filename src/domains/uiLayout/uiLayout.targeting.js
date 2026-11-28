@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { stableStringify } from "../../shared/utils/cache.js";
+import { PLATFORM_TARGETING_POLICY, PLATFORM_TARGETING_PLATFORMS } from "./uiLayout.constants.js";
 
 export const DEFAULT_TARGETING = Object.freeze({
   platforms: [],
@@ -24,9 +25,20 @@ export function targetingScopeKey(targeting) {
   return createHash("sha256").update(stableStringify(normalizeTargeting(targeting))).digest("hex");
 }
 
+export function usesPlatformTargeting(targeting) {
+  return targeting?.policy === PLATFORM_TARGETING_POLICY;
+}
+
+function coversAllPlatforms(rule) {
+  return usesPlatformTargeting(rule)
+    ? rule.platforms.length === PLATFORM_TARGETING_PLATFORMS.size
+    : rule.platforms.length === 0;
+}
+
 export function isGlobalTargeting(targeting) {
   const rule = normalizeTargeting(targeting);
-  return ["platforms", "locales", "country_codes", "location_ids"].every((field) => !rule[field].length) &&
+  return coversAllPlatforms(rule) &&
+    ["locales", "country_codes", "location_ids"].every((field) => !rule[field].length) &&
     !rule.min_app_version && !rule.max_app_version && rule.audience === "all";
 }
 
@@ -45,7 +57,8 @@ function listMatches(allowed, actual) {
 
 export function matchesTargeting(targeting, request) {
   const rule = normalizeTargeting(targeting);
-  if (!listMatches(rule.platforms, request.platform)) return false;
+  if (!listMatches(rule.platforms, request.platform) &&
+    !(request.platform == null && usesPlatformTargeting(rule) && coversAllPlatforms(rule))) return false;
   if (!listMatches(rule.locales, request.locale)) return false;
   if (!listMatches(rule.country_codes, request.countryCode)) return false;
   if (!listMatches(rule.location_ids, request.locationId)) return false;
@@ -64,6 +77,8 @@ function listsOverlap(left, right) {
 export function targetingOverlaps(first, second) {
   const a = normalizeTargeting(first);
   const b = normalizeTargeting(second);
+  if (usesPlatformTargeting(a) !== usesPlatformTargeting(b)) return false;
+  if (usesPlatformTargeting(a) && a.platforms.length !== b.platforms.length) return false;
   if (a.priority !== b.priority) return false;
   for (const field of ["platforms", "locales", "country_codes", "location_ids"]) {
     if (!listsOverlap(a[field], b[field])) return false;
@@ -89,11 +104,17 @@ export function targetingSpecificity(targeting) {
 }
 
 export function chooseActiveVersion(activeRows, request) {
-  const candidates = activeRows.filter((row) => matchesTargeting(row.targeting, request));
-  candidates.sort((a, b) =>
-    b.priority - a.priority ||
+  const matching = activeRows.filter((row) => matchesTargeting(row.targeting, request));
+  const legacy = matching.filter((row) => !usesPlatformTargeting(row.targeting));
+  if (request.targetingPolicy === PLATFORM_TARGETING_POLICY) {
+    const candidates = matching.filter((row) => usesPlatformTargeting(row.targeting));
+    candidates.sort((a, b) => a.targeting.platforms.length - b.targeting.platforms.length ||
+      b.priority - a.priority || a.versionId.localeCompare(b.versionId));
+    if (candidates.length) return candidates[0];
+  }
+  legacy.sort((a, b) => b.priority - a.priority ||
     targetingSpecificity(b.targeting) - targetingSpecificity(a.targeting) ||
     new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime() ||
     a.versionId.localeCompare(b.versionId));
-  return candidates[0] ?? null;
+  return legacy[0] ?? null;
 }

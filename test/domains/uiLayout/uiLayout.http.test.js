@@ -45,6 +45,8 @@ test("catalog enforces backend super-admin authorization", async () => {
     assert.ok(body.data.section_types.some((section) => section.key === "admin_promo"));
     assert.equal(body.data.asset_upload.mode, "multipart");
     assert.equal(body.data.asset_upload.image_field, "image");
+    assert.equal(body.data.platform_targeting.policy, "platform_v1");
+    assert.deepEqual(body.data.platform_targeting.defaults, ["web", "mobile_web", "ios", "android"]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     UserModel.findById = originalFindById;
@@ -78,13 +80,13 @@ test("preview creation passes validated context and rejects malformed hints", as
     "Content-Type": "application/json" };
   try {
     const valid = await fetch(url, { method: "POST", headers, body: JSON.stringify({
-      revision: 8, device_profile: "mobile", locale: "en", platform: "android",
+      revision: 8, device_profile: "mobile", locale: "en", platform: "mobile_web",
       location_id: "6e5966ec-642b-4a15-a6a0-779dd6a6274f",
     }) });
     assert.equal(valid.status, 201);
     assert.equal(received.id, draftId);
     assert.deepEqual(received.context, { device_profile: "mobile", locale: "en",
-      platform: "android", location_id: "6e5966ec-642b-4a15-a6a0-779dd6a6274f" });
+      platform: "mobile_web", location_id: "6e5966ec-642b-4a15-a6a0-779dd6a6274f" });
     const invalid = await fetch(url, { method: "POST", headers, body: JSON.stringify({
       revision: 8, platform: "desktop",
     }) });
@@ -101,11 +103,12 @@ test("preview creation passes validated context and rejects malformed hints", as
 
 test("published endpoint emits ETag/304 and never exposes draft fields", async () => {
   const originalGetPublic = uiLayoutService.getPublic;
-  uiLayoutService.getPublic = async () => ({
+  uiLayoutService.getPublic = async ({ platform, targetingPolicy }) => ({
     layout_id: "b1e94213-b895-4809-ab06-6738cbf71e8f",
     version_id: "66ee543b-96f6-4dbf-9729-9c836a7dba86",
     version_number: 1, schema_version: 1, published_at: "2026-09-24T00:00:00Z",
-    checksum: "sha256:example", sections: [{ section_type: "banners", data: {}, position: 0 }],
+    checksum: platform === "mobile_web" && targetingPolicy === "platform_v1" ? "sha256:mobile" : "sha256:example",
+    sections: [{ section_type: "banners", data: {}, position: 0 }],
     navigation: { items: [{ key: "home", destination: "home", enabled: true, order: 0 }] },
   });
   const app = express();
@@ -126,6 +129,14 @@ test("published endpoint emits ETag/304 and never exposes draft fields", async (
     const second = await fetch(url, { headers: { "If-None-Match": '"sha256:example"' } });
     assert.equal(second.status, 304);
     assert.equal(await second.text(), "");
+    const mobile = await fetch(url, { headers: {
+      "X-UI-Layout-Targeting": "platform_v1", "X-App-Platform": "mobile_web", "If-None-Match": '"sha256:example"',
+    } });
+    assert.equal(mobile.status, 200);
+    assert.equal(mobile.headers.get("etag"), '"sha256:mobile"');
+    assert.match(mobile.headers.get("vary"), /X-UI-Layout-Targeting/i);
+    assert.match(mobile.headers.get("vary"), /X-App-Platform/i);
+    assert.match(mobile.headers.get("cache-control"), /private/);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     uiLayoutService.getPublic = originalGetPublic;

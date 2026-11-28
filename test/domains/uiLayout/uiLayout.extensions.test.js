@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { inspectLayoutContent } from "../../../src/domains/uiLayout/uiLayout.contract.js";
 import { collectLayoutReferences } from "../../../src/domains/uiLayout/uiLayout.productReferences.js";
 import { inspectLayoutReferences } from "../../../src/domains/uiLayout/uiLayout.references.js";
-import { inspectClientCompatibility } from "../../../src/domains/uiLayout/uiLayout.compatibility.js";
+import { getPlatformRenderers, inspectClientCompatibility } from "../../../src/domains/uiLayout/uiLayout.compatibility.js";
 import { getUiLayoutCatalog } from "../../../src/domains/uiLayout/uiLayout.catalog.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../../fixtures/uiLayout.idOnly.json", import.meta.url), "utf8"));
@@ -22,6 +22,29 @@ const failure = (layout, code, publish = false) => {
   assert.equal(result.valid, false);
   assert.ok(result.errors.some((error) => error.code === code), JSON.stringify(result.errors));
 };
+
+test("renderer registry requires explicit approval and preserves native release floors", (t) => {
+  const name = "UI_BUILDER_PLATFORM_RENDERERS";
+  const previous = process.env[name];
+  t.after(() => {
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  });
+  process.env[name] = JSON.stringify({
+    android: { id_only_v1: "5.1.8", banner_carousel: "5.2.0" },
+    mobile_web: { id_only_v1: "1.0.0", banner_carousel: "bad" },
+  });
+  const configured = getPlatformRenderers("5.1.9", "5.1.9");
+  assert.equal(configured.android.id_only_v1, "5.1.9");
+  assert.equal(configured.android.banner_carousel, "5.2.0");
+  assert.equal(configured.mobile_web.id_only_v1, "1.0.0");
+  assert.equal(configured.mobile_web.banner_carousel, null);
+  assert.equal(configured.ios.id_only_v1, null);
+  assert.equal(getPlatformRenderers("5.1.9", null).android.banner_carousel, null);
+  process.env[name] = "{";
+  assert.deepEqual(getPlatformRenderers("5.1.9", "5.1.9").android,
+    { id_only_v1: null, banner_carousel: null, subcategory_actions: null });
+});
 
 test("single and 1/2/10-image sources preserve every URL, order, identity and bilingual prop", () => {
   for (const layout of [content(), carousel(1), carousel(2), carousel(10)]) {

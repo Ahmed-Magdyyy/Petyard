@@ -2,6 +2,7 @@ import { UnrecoverableError } from "bullmq";
 import { UiLayoutDraftModel, UiLayoutAuditModel } from "./uiLayout.model.js";
 import { uiLayoutService } from "./uiLayout.service.js";
 import { UiLayoutError } from "./uiLayout.error.js";
+import { usesPlatformTargeting } from "./uiLayout.targeting.js";
 import {
   UI_LAYOUT_JOB_PUBLISH, UI_LAYOUT_JOB_RECONCILE, enqueueUiLayoutSchedule,
 } from "./uiLayout.queue.js";
@@ -32,15 +33,15 @@ export function createUiLayoutJobProcessor({
   notify = notifyScheduleFailure,
   now = () => new Date(),
 } = {}) {
-  async function recordFailure(draftId, revision, code) {
+  async function recordFailure(draftId, revision, code, findings = null) {
     const draft = await draftModel.findOneAndUpdate({
       id: draftId, revision, status: "scheduled", scheduleFailure: null,
-    }, { $set: { scheduleFailure: code } }, { new: true });
+    }, { $set: { scheduleFailure: code, scheduleFailureDetails: findings } }, { new: true });
     if (draft) {
       try {
         await auditModel.create({ action: "schedule_failed", layoutId: draft.layoutId,
           draftId: draft.id, actorId: null, requestId: null,
-          details: { revision, code }, createdAt: now() });
+          details: { revision, code, ...(findings && { findings }) }, createdAt: now() });
       } catch (error) {
         console.error("[UI Layout Publish Worker] Could not audit schedule failure", error?.message);
       }
@@ -78,7 +79,8 @@ export function createUiLayoutJobProcessor({
       return await service.publishScheduledDraft(draft);
     } catch (error) {
       if (error instanceof UiLayoutError && error.statusCode < 500) {
-        await recordFailure(draft.id, draft.revision, error.code);
+        await recordFailure(draft.id, draft.revision, error.code,
+          usesPlatformTargeting(draft.scheduledSnapshot?.targeting) ? error.details : null);
         throw new UnrecoverableError(error.code);
       }
       throw error;

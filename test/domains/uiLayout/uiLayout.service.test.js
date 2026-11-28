@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createUiLayoutService } from "../../../src/domains/uiLayout/uiLayout.service.js";
+import { createUiLayoutJobProcessor } from "../../../src/domains/uiLayout/uiLayout.jobs.js";
+import { UI_LAYOUT_JOB_PUBLISH } from "../../../src/domains/uiLayout/uiLayout.queue.js";
 import { UiLayoutError } from "../../../src/domains/uiLayout/uiLayout.error.js";
 import { decodePageCursor } from "../../../src/domains/uiLayout/uiLayout.pagination.js";
 import { readFileSync } from "node:fs";
@@ -20,6 +22,7 @@ function makeQuery(read) {
   let limiter = null;
   const query = {
     session() { return query; },
+    select() { return query; },
     sort(value) { sorter = value; return query; },
     limit(value) { limiter = value; return query; },
     then(resolve, reject) {
@@ -44,7 +47,7 @@ function makeQuery(read) {
 function matches(row, filter) {
   return Object.entries(filter).every(([field, wanted]) => {
     if (field === "$or") return wanted.some((alternative) => matches(row, alternative));
-    const actual = row[field];
+    const actual = field.split(".").reduce((value, key) => value?.[key], row);
     if (wanted instanceof Date) return actual?.getTime() === wanted.getTime();
     if (wanted && typeof wanted === "object" && !Array.isArray(wanted)) {
       if ("$lt" in wanted) return actual instanceof Date
@@ -108,7 +111,8 @@ function content() {
   };
 }
 
-function fixture({ getOrSet, getMinimumAppVersion, getExtensionsMinimumVersion, inspectReferences = async () => [] } = {}) {
+function fixture({ getOrSet, getMinimumAppVersion, getExtensionsMinimumVersion, getRenderers,
+  inspectReferences = async () => [] } = {}) {
   sequence = 0;
   objectSequence = 0;
   const models = {
@@ -119,7 +123,7 @@ function fixture({ getOrSet, getMinimumAppVersion, getExtensionsMinimumVersion, 
   };
   let clock = new Date("2026-09-24T00:00:00Z");
   const service = createUiLayoutService({
-    ...models, inspectReferences, getMinimumAppVersion, getExtensionsMinimumVersion, uuid, now: () => clock,
+    ...models, inspectReferences, getMinimumAppVersion, getExtensionsMinimumVersion, getRenderers, uuid, now: () => clock,
     getOrSet: getOrSet ?? (async (_key, _ttl, fetchFresh) => fetchFresh()),
     startSession: async () => ({ withTransaction: async (fn) => fn(), endSession: async () => {} }),
   });
@@ -127,6 +131,199 @@ function fixture({ getOrSet, getMinimumAppVersion, getExtensionsMinimumVersion, 
 }
 
 const idOnlyContent = () => JSON.parse(readFileSync(new URL("../../fixtures/uiLayout.idOnly.json", import.meta.url), "utf8")).content;
+
+async function platformDraft(service, name, targeting = {}, authored = content()) {
+  const draft = await service.createDraft({ name, source: { type: "blank" },
+    targetingPolicy: "platform_v1", actorId: ACTOR });
+  return service.saveDraft({ id: draft.id, revision: draft.revision, actorId: ACTOR,
+    body: { name, targeting: { ...draft.targeting, ...targeting }, content: authored } });
+}
+
+function releaseInput(draft, extra = {}) {
+  return { id: draft.id, revision: draft.revision, changeNote: draft.name, idempotencyKey: uuid(), actorId: ACTOR, ...extra };
+}
+
+const publicTarget = (platform, appVersion) => ({ targetingPolicy: "platform_v1", platform, appVersion });
+
+test("platform policies preserve old delivery and rank one, two, three, then all platforms before priority", async () => {
+  const cache = new Map();
+  const { service } = fixture({ getOrSet: async (key, _ttl, fresh) => {
+    if (!cache.has(key)) cache.set(key, await fresh());
+    return cache.get(key);
+  } });
+  const legacy = await service.createDraft({ name: "Legacy", source: { type: "blank" }, actorId: ACTOR });
+  const old = await service.saveDraft({ id: legacy.id, revision: 1, actorId: ACTOR,
+    body: { name: legacy.name, targeting: legacy.targeting, content: content() } });
+  const legacyVersion = await service.publish(releaseInput(old));
+  const all = await platformDraft(service, "All", { priority: 1 });
+  assert.deepEqual(all.targeting.platforms, ["android", "ios", "mobile_web", "web"]);
+  const allVersion = await service.publish(releaseInput(all));
+  assert.equal((await service.getPublic(publicTarget("android"))).version_id, allVersion.version_id);
+  const three = await service.publish(releaseInput(await platformDraft(service, "Three",
+    { platforms: ["mobile_web", "ios", "android"], priority: 1 })));
+  assert.equal((await service.getPublic(publicTarget("android"))).version_id, three.version_id);
+  const two = await service.publish(releaseInput(await platformDraft(service, "Two",
+    { platforms: ["ios", "android"], priority: 1 })));
+  assert.equal((await service.getPublic(publicTarget("android"))).version_id, two.version_id);
+  const android = await service.publish(releaseInput(await platformDraft(service, "Android", { platforms: ["android"] })));
+  const ios = await service.publish(releaseInput(await platformDraft(service, "iOS", { platforms: ["ios"] })));
+  const mobile = await service.publish(releaseInput(await platformDraft(service, "Mobile web", { platforms: ["mobile_web"] })));
+  const desktop = await service.publish(releaseInput(await platformDraft(service, "Desktop", { platforms: ["web"] })));
+  const republished = await service.publish(releaseInput(await platformDraft(service, "Republished", { priority: 1 }),
+    { replaceVersionId: allVersion.version_id }));
+  for (const [platform, expected] of [["android", android], ["ios", ios], ["mobile_web", mobile], ["web", desktop],
+    [null, republished]]) {
+    assert.equal((await service.getPublic(publicTarget(platform))).version_id, expected.version_id);
+  }
+  assert.equal((await service.getPublic({ platform: "android" })).version_id, legacyVersion.version_id);
+  const restricted = await service.publish(releaseInput(await platformDraft(service, "Signed-in campaign",
+    { platforms: ["ios", "android"], audience: "logged_in", priority: 0 })));
+  assert.ok(restricted.version_id);
+  assert.equal((await service.getPublic(publicTarget("ios"))).version_id, ios.version_id);
+  const tie = await platformDraft(service, "Overlapping pair", { platforms: ["ios", "web"], priority: 1 });
+  const finding = (await service.validateDraft({ id: tie.id })).errors[0];
+  assert.equal(finding.code, "TARGETING_OVERLAP");
+  assert.deepEqual(finding.conflicts.map(({ version_id }) => version_id), [two.version_id]);
+  assert.equal(finding.conflicts[0].name, "Two");
+  const history = await service.history();
+  assert.equal(history.items.find((entry) => entry.version_id === three.version_id).status, "published");
+  assert.equal(history.items.find((entry) => entry.version_id === allVersion.version_id).status, "superseded");
+});
+
+test("platform compatibility blocks all unsupported platforms and falls back with a warm cache", async () => {
+  const cache = new Map();
+  const { service } = fixture({ getRenderers: () => ({ android: {
+    id_only_v1: "5.1.9", banner_carousel: "5.2.0", subcategory_actions: "5.2.1",
+  } }), getOrSet: async (key, _ttl, fresh) => {
+    if (!cache.has(key)) cache.set(key, await fresh());
+    return cache.get(key);
+  } });
+  const fallback = await service.publish(releaseInput(await platformDraft(service, "Standard")));
+  const authored = idOnlyContent();
+  const props = authored.sections[1].data.root.children[0].props;
+  delete props.image_url;
+  props.image_urls = ["https://media.petyardstores.com/ui-builder/one.webp", "https://media.petyardstores.com/ui-builder/two.webp"];
+  authored.sections[0].data.action = { type: "subcategory", value: "68cf1234567890abcdef1239" };
+  authored.sections[0].data.show_see_all = true;
+  const mixed = await platformDraft(service, "Mixed", { platforms: ["android", "ios"] }, authored);
+  const validation = await service.validateDraft({ id: mixed.id });
+  assert.equal(validation.valid, false);
+  assert.deepEqual(validation.errors.map(({ code, platform, feature }) => [code, platform, feature]),
+    ["id_only_v1", "banner_carousel", "subcategory_actions"].map((feature) => ["PLATFORM_FEATURE_UNSUPPORTED", "ios", feature]));
+  await assert.rejects(service.publish(releaseInput(mixed)), (error) => error.statusCode === 422);
+  const override = await platformDraft(service, "Android rich", { platforms: ["android"] }, authored);
+  const preview = await service.createPreview({ id: override.id, revision: override.revision,
+    actorId: ACTOR, context: { platform: "mobile_web" } });
+  assert.deepEqual((await service.getPreview(preview.token)).data.sections, authored.sections);
+  const published = await service.publish(releaseInput(override));
+  assert.equal((await service.getPublic(publicTarget("android", "5.2.1"))).version_id, published.version_id);
+  for (const [platform, version] of [["android", "5.2.0"], ["android", null], ["mobile_web", "5.2.1"], [null, "5.2.1"]]) {
+    assert.equal((await service.getPublic(publicTarget(platform, version))).version_id, fallback.version_id);
+  }
+  assert.equal((await service.getPublic(publicTarget("android", "5.2.1"))).version_id, published.version_id);
+  await assert.rejects(service.getPublic({ platform: "android" }), (error) => error.code === "UI_LAYOUT_NOT_PUBLISHED");
+});
+
+test("exact-scope replacement, scheduled conflicts, rollback, and legacy conversion preserve recorded scopes", async () => {
+  const { service, models, setTime } = fixture();
+  const legacy = await service.createDraft({ name: "Legacy web", source: { type: "blank" }, actorId: ACTOR });
+  const legacyBody = { name: legacy.name, targeting: { ...legacy.targeting, platforms: ["web"],
+    min_app_version: "2.0.0", max_app_version: "3.0.0" }, content: content() };
+  const legacySave = await service.saveDraft({ id: legacy.id, revision: 1, body: legacyBody, mutationId: KEY, actorId: ACTOR });
+  const converted = await service.saveDraft({ id: legacy.id, revision: 2, actorId: ACTOR,
+    body: { ...legacyBody, targeting: { ...legacySave.targeting, platforms: ["web", "mobile_web"],
+      policy: "platform_v1", min_app_version: null, max_app_version: null } } });
+  assert.deepEqual(converted.targeting.platforms, ["mobile_web", "web"]);
+  assert.equal(converted.targeting.min_app_version, undefined);
+  assert.equal(converted.has_inherited_version_limits, true);
+  assert.equal(models.draftModel.rows[0].targeting.min_app_version, "2.0.0");
+  assert.equal(models.draftModel.rows[0].targeting.max_app_version, "3.0.0");
+  assert.equal(models.activeModel.rows.length, 0);
+  assert.deepEqual(await service.saveDraft({ id: legacy.id, revision: 1, body: legacyBody, mutationId: KEY, actorId: ACTOR }), legacySave);
+
+  const fallback = await service.publish(releaseInput(await platformDraft(service, "Standard")));
+  const first = await service.publish(releaseInput(await platformDraft(service, "Android", { platforms: ["android"] })));
+  const clone = await service.createDraft({ name: "Android scheduled",
+    source: { type: "published", version_id: first.version_id }, actorId: ACTOR });
+  assert.deepEqual(clone.targeting.platforms, ["android"]);
+  const validated = await service.validateDraft({ id: clone.id });
+  assert.equal(validated.warnings[0].current.version_id, first.version_id);
+  await assert.rejects(service.publish(releaseInput(clone)),
+    (error) => error.statusCode === 409 && error.details.current.version_id === first.version_id);
+  await service.schedule(releaseInput(clone, { replaceVersionId: first.version_id, scheduledFor: "2026-09-24T00:03:00Z" }));
+  const replacement = await platformDraft(service, "New Android", { platforms: ["android"] });
+  const publishInput = releaseInput(replacement, { replaceVersionId: first.version_id });
+  const second = await service.publish(publishInput);
+  assert.equal(second.superseded_version_id, first.version_id);
+  assert.deepEqual(await service.publish(publishInput), second);
+  setTime("2026-09-24T00:03:01Z");
+  const [due] = await service.dueSchedules();
+  await assert.rejects(service.publishScheduledDraft(due),
+    (error) => error.code === "UI_TARGET_REPLACEMENT_CONFLICT" && error.details.current.version_id === second.version_id);
+  const worker = createUiLayoutJobProcessor({ service, draftModel: models.draftModel, auditModel: models.auditModel,
+    now: () => new Date("2026-09-24T00:03:01Z"), notify: async () => {} });
+  await assert.rejects(worker.process({ name: UI_LAYOUT_JOB_PUBLISH, data: { draftId: clone.id, revision: clone.revision } }),
+    /UI_TARGET_REPLACEMENT_CONFLICT/);
+  const failed = await service.getDraft(clone.id);
+  assert.equal(failed.schedule_failure, "UI_TARGET_REPLACEMENT_CONFLICT");
+  assert.equal(failed.schedule_failure_details.current.version_id, second.version_id);
+  assert.deepEqual(failed.schedule_failure_details.current.platforms, ["android"]);
+  assert.deepEqual(models.auditModel.rows.find((row) => row.action === "schedule_failed").details.findings,
+    failed.schedule_failure_details);
+  assert.equal((await service.getPublic(publicTarget("android"))).version_id, second.version_id);
+  await service.cancelSchedule({ id: clone.id, actorId: ACTOR });
+  const reopened = await service.getDraft(clone.id);
+  assert.equal(reopened.revision, clone.revision + 1);
+  assert.equal(reopened.schedule_failure, null);
+  assert.equal(reopened.schedule_failure_details, undefined);
+  const restored = await service.rollback({ versionId: first.version_id, changeNote: "Restore Android",
+    idempotencyKey: uuid(), actorId: ACTOR });
+  assert.equal(restored.superseded_version_id, second.version_id);
+  assert.equal((await service.getPublic(publicTarget("android"))).version_id, restored.version_id);
+  assert.equal((await service.getPublic(publicTarget("ios"))).version_id, fallback.version_id);
+});
+
+test("pending schedules flag equal-rank overlapping scopes and keep narrower and disjoint scopes independent", async () => {
+  const { service, models } = fixture();
+  await service.publish(releaseInput(await platformDraft(service, "Default")));
+  const native = await platformDraft(service, "Native guest", { platforms: ["android", "ios"], audience: "guest" });
+  const nativeInput = releaseInput(native, { scheduledFor: "2026-09-24T00:07:00Z" });
+  const nativeReceipt = await service.schedule(nativeInput);
+  assert.deepEqual(await service.schedule(nativeInput), nativeReceipt);
+  assert.equal(models.layoutModel.rows[0].scheduleRevision, 1);
+  assert.equal((await service.validateDraft({ id: native.id })).warnings.length, 0);
+  const appsAndWeb = await platformDraft(service, "Android and Web", { platforms: ["android", "web"] });
+  const overlapInput = releaseInput(appsAndWeb, { scheduledFor: "2026-09-24T00:04:00Z" });
+  const validation = await service.validateDraft({ id: appsAndWeb.id });
+  assert.equal(validation.valid, true);
+  assert.deepEqual(validation.warnings[0].conflicts, [{
+    draft_id: native.id, name: "Native guest", revision: native.revision, scheduled_for: nativeInput.scheduledFor,
+    replace_version_id: null, policy: "platform_v1", platforms: ["android", "ios"], locales: [], country_codes: [],
+    location_ids: [], audience: "guest", priority: 0, has_inherited_version_limits: false,
+  }]);
+  await assert.rejects(service.schedule(overlapInput), (error) => error.statusCode === 409 &&
+    error.code === "UI_SCHEDULE_TARGET_CONFLICT" && error.details.scheduled_for === overlapInput.scheduledFor &&
+    error.details.conflicts[0].draft_id === native.id);
+  assert.equal((await service.getDraft(appsAndWeb.id)).status, "draft");
+
+  for (const targeting of [
+    { platforms: ["android"] },
+    { platforms: ["android", "ios"], audience: "logged_in" },
+    { platforms: ["android", "ios"], priority: 1 },
+    { platforms: ["web", "mobile_web"] },
+  ]) {
+    const draft = await platformDraft(service, "Independent schedule", targeting);
+    assert.equal((await service.validateDraft({ id: draft.id })).warnings.length, 0);
+    const result = await service.schedule(releaseInput(draft, { scheduledFor: "2026-09-24T00:06:00Z" }));
+    assert.equal(result.status, "scheduled");
+  }
+  const exact = await platformDraft(service, "Same scope", { platforms: ["android", "ios"], audience: "guest" });
+  await assert.rejects(service.schedule(releaseInput(exact, { scheduledFor: nativeInput.scheduledFor })),
+    (error) => error.code === "UI_SCHEDULE_TARGET_CONFLICT");
+  await service.cancelSchedule({ id: native.id, actorId: ACTOR });
+  const result = await service.schedule(releaseInput(exact, { scheduledFor: nativeInput.scheduledFor }));
+  assert.equal(result.status, "scheduled");
+});
 
 test("carousel/subcategory snapshots survive the lifecycle, with separate renderer gates and cache identity", async () => {
   let extensionMinimum = null;

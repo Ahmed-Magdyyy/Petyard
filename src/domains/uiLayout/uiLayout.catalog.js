@@ -5,10 +5,12 @@ import {
   UI_ASSET_MIME, UI_ASSET_MAX_BYTES, UI_ASSET_USAGES,
   UI_LAYOUT_MAX_BLOCK_DEPTH, UI_LAYOUT_MAX_BLOCK_NODES, UI_LAYOUT_MAX_BLOCK_CHILDREN,
   UI_LAYOUT_MAX_BANNER_IMAGES, UI_LAYOUT_ACTION_TYPES,
+  PLATFORM_TARGETING_POLICY, PLATFORM_TARGETING_PLATFORMS, PLATFORM_TARGETING_PRIORITIES,
 } from "./uiLayout.constants.js";
 import { isUiLayoutSchedulingConfigured } from "./uiLayout.queue.js";
 import { BLOCK_PROP_SCHEMAS, ID_ONLY_ITEM_SCHEMA, localizedTextSchema, ACTION_SCHEMA } from "./uiLayout.blocks.js";
-import { getIdOnlyMinimumAppVersion, getExtensionsMinimumAppVersion } from "./uiLayout.compatibility.js";
+import { getIdOnlyMinimumAppVersion, getExtensionsMinimumAppVersion,
+  getPlatformRenderers } from "./uiLayout.compatibility.js";
 import { PRODUCT_BATCH_MAX_IDS, PRODUCT_BATCH_MAX_REQUEST_BYTES,
   PRODUCT_BATCH_MAX_RESPONSE_BYTES, PRODUCT_BATCH_QUERY_TIMEOUT_MS } from "../product/productBatch.constants.js";
 
@@ -143,8 +145,21 @@ export const UI_LAYOUT_CATALOG = Object.freeze({
 export function getUiLayoutCatalog() {
   const minimum = getIdOnlyMinimumAppVersion();
   const extensionsMinimum = getExtensionsMinimumAppVersion();
+  const renderers = getPlatformRenderers(minimum, extensionsMinimum);
+  const platforms = [...PLATFORM_TARGETING_PLATFORMS];
   return {
     ...UI_LAYOUT_CATALOG,
+    platform_targeting: {
+      policy: PLATFORM_TARGETING_POLICY,
+      platforms,
+      defaults: platforms,
+      priority_presets: PLATFORM_TARGETING_PRIORITIES,
+      client_platform_header: "X-App-Platform",
+      client_policy_header: "X-UI-Layout-Targeting",
+      compatibility: "backend_managed",
+      approved_features: Object.fromEntries(Object.entries(renderers).map(([platform, features]) =>
+        [platform, Object.fromEntries(Object.entries(features).map(([feature, floor]) => [feature, Boolean(floor)]))])),
+    },
     section_types: [...UI_LAYOUT_CATALOG.section_types, { key: "composed_section", repeatable: true,
       requires_content_profile: "id_only_v1", config_schema: UI_LAYOUT_CATALOG.content_profiles[0].composed_section }],
     content_profiles: UI_LAYOUT_CATALOG.content_profiles.map((profile) => ({ ...profile,
