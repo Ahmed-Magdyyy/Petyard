@@ -4,7 +4,9 @@ import {
   parsePreviewContext, listAssetsValidator, listDraftsValidator, historyValidator,
   auditValidator, createDraftValidator, emptyDraftBodyValidator, draftIdValidator,
   versionIdValidator, previewIdValidator,
+  parsePublicTarget,
 } from "../../../src/domains/uiLayout/uiLayout.validators.js";
+import { inspectTargeting } from "../../../src/domains/uiLayout/uiLayout.contract.js";
 import { decodePageCursor } from "../../../src/domains/uiLayout/uiLayout.pagination.js";
 
 test("preview context retains supported hints without treating them as targeting", () => {
@@ -57,6 +59,27 @@ test("preview context rejects malformed hints at the request boundary", () => {
     assert.throws(() => parsePreviewContext(body), (error) =>
       error.code === "UI_LAYOUT_INVALID_REQUEST" && error.statusCode === 400);
   }
+});
+
+test("platform negotiation and admin selection keep legacy rules isolated", () => {
+  const policy = { "x-ui-layout-targeting": "platform_v1" };
+  for (const platform of ["web", "mobile_web", "ios", "android"]) {
+    assert.equal(parsePublicTarget({ headers: { ...policy, "x-app-platform": platform,
+      "user-agent": "unrelated client" } }).platform, platform);
+    assert.equal(parsePreviewContext({ platform }).platform, platform);
+    assert.equal(inspectTargeting({ policy: "platform_v1", platforms: [platform] }).valid, true);
+  }
+  for (const platform of [undefined, "desktop", "web, ios"]) {
+    assert.equal(parsePublicTarget({ headers: { ...policy, "x-app-platform": platform } }).platform, null);
+  }
+  assert.equal(parsePublicTarget({ headers: { "x-app-platform": "web" } }).targetingPolicy, undefined);
+  assert.throws(() => parsePublicTarget({ headers: { "x-app-platform": "mobile_web" } }), { statusCode: 400 });
+  assert.throws(() => parsePublicTarget({ headers: { ...policy, "x-app-version": "5.1" } }), { statusCode: 400 });
+  for (const platforms of [undefined, [], null, "web", ["web", "web"], ["unknown"]]) {
+    assert.equal(inspectTargeting({ policy: "platform_v1", platforms }).errors[0].path, "targeting.platforms");
+  }
+  assert.equal(inspectTargeting({ platforms: [], min_app_version: null }).valid, true);
+  assert.equal(inspectTargeting({ platforms: ["mobile_web"] }).valid, false);
 });
 
 test("pagination rejects malformed and impossible timestamps", () => {

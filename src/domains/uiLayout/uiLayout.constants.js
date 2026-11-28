@@ -34,6 +34,9 @@ export const PROMO_VISIBILITY = new Set(["all", "logged_in", "guest"]);
 export const DISPLAY_TYPES = new Set(["slider", "grid"]);
 export const CARD_STYLES = new Set(["product_card", "pill_avatar", "square_banner"]);
 export const PLATFORMS = new Set(["android", "ios", "web"]);
+export const PLATFORM_TARGETING_POLICY = "platform_v1";
+export const PLATFORM_TARGETING_PLATFORMS = new Set(["web", "mobile_web", "ios", "android"]);
+export const PLATFORM_TARGETING_PRIORITIES = Object.freeze({ baseline: 0, campaign: 1 });
 export const AUDIENCES = new Set(["all", "guest", "logged_in"]);
 
 export const UI_ASSET_MIME = Object.freeze({

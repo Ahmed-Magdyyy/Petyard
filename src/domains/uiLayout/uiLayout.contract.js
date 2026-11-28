@@ -3,6 +3,7 @@ import {
   NAVIGATION_ITEMS, BUILTIN_SECTION_TYPES, CONFIGURABLE_SECTION_TYPES,
   UUID, OBJECT_ID, SEMVER, LOCALE, COUNTRY, PROMO_LAYOUTS, PROMO_VISIBILITY,
   DISPLAY_TYPES, CARD_STYLES, PLATFORMS, AUDIENCES, UI_LAYOUT_PRODUCT_REFERENCE_FORMAT,
+  PLATFORM_TARGETING_POLICY, PLATFORM_TARGETING_PLATFORMS,
 } from "./uiLayout.constants.js";
 import { compareVersions } from "./uiLayout.targeting.js";
 import {
@@ -204,9 +205,17 @@ export function inspectTargeting(value) {
   const errors = [];
   const path = "targeting";
   const allowed = ["platforms", "locales", "country_codes", "location_ids",
-    "min_app_version", "max_app_version", "audience", "priority"];
+    "min_app_version", "max_app_version", "audience", "priority", "policy"];
   if (!keys(value, allowed, path, errors)) return { valid: false, errors };
-  for (const [field, enumSet, max] of [["platforms", PLATFORMS, 3], ["locales", null, 20],
+  const platformPolicy = value.policy === PLATFORM_TARGETING_POLICY;
+  if (value.policy !== undefined && !platformPolicy) {
+    add(errors, `${path}.policy`, "INVALID_TARGETING_POLICY", "Unsupported targeting policy.");
+  }
+  const platforms = platformPolicy ? PLATFORM_TARGETING_PLATFORMS : PLATFORMS;
+  if (platformPolicy && (value.platforms === undefined || (Array.isArray(value.platforms) && !value.platforms.length))) {
+    add(errors, `${path}.platforms`, "INVALID_TARGET_LIST", "Select at least one platform.");
+  }
+  for (const [field, enumSet, max] of [["platforms", platforms, platforms.size], ["locales", null, 20],
     ["country_codes", null, 250], ["location_ids", null, 100]]) {
     const list = value[field];
     if (list === undefined) continue;

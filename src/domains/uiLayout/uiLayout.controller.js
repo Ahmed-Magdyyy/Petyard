@@ -104,7 +104,8 @@ export const getPublishedLayout = asyncHandler(async (req, res) => {
   const etag = `"${data.checksum}"`;
   res.setHeader("ETag", etag);
   res.setHeader("Cache-Control", "private, max-age=0, must-revalidate");
-  res.setHeader("Vary", "Authorization, X-App-Platform, X-App-Version, X-App-Locale, X-Location-Id, X-Country-Code");
+  res.vary(["Authorization", "X-UI-Layout-Targeting", "X-App-Platform", "X-App-Version",
+    "X-App-Locale", "Accept-Language", "X-Location-Id", "X-Country-Code"]);
   if (req.headers["if-none-match"] === etag) return res.status(304).end();
   return res.status(200).json({
     data, meta: { cache_ttl_seconds: 0, request_id: req.requestId },

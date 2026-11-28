@@ -11,6 +11,7 @@ const layoutSchema = new Schema({
   name: { type: String, required: true },
   nextVersionNumber: { type: Number, default: 1, min: 1 },
   publishedEpoch: { type: Number, default: 0, min: 0 },
+  scheduleRevision: { type: Number, default: 0, min: 0 },
   createdBy: actor,
   archivedAt: { type: Date, default: null },
 }, { timestamps: true });
@@ -30,6 +31,7 @@ const draftSchema = new Schema({
   scheduledFor: { type: Date, default: null },
   scheduledSnapshot: { type: Schema.Types.Mixed, default: null },
   scheduleFailure: { type: String, default: null },
+  scheduleFailureDetails: { type: Schema.Types.Mixed, default: null },
   createdBy: actor,
   updatedBy: actor,
 }, { timestamps: true, minimize: false });
@@ -40,6 +42,7 @@ draftSchema.index({ layoutKey: 1, status: 1, scheduleFailure: 1, scheduledFor: 1
 const versionSchema = new Schema({
   id: { ...uuid, unique: true },
   layoutId: uuid,
+  name: { type: String, immutable: true },
   layoutKey: { type: String, required: true, immutable: true },
   versionNumber: { type: Number, required: true, min: 1, immutable: true },
   schemaVersion: { type: Number, required: true, immutable: true },
@@ -57,6 +60,7 @@ versionSchema.index({ layoutKey: 1, versionNumber: -1 });
 
 const activeSchema = new Schema({
   layoutId: uuid,
+  name: String,
   scopeKey: { type: String, required: true },
   versionId: { type: String, required: true },
   targeting: { type: Schema.Types.Mixed, required: true },

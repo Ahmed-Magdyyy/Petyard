@@ -1,4 +1,11 @@
 import { publicLayoutContent } from "./uiLayout.contract.js";
+import { usesPlatformTargeting } from "./uiLayout.targeting.js";
+
+function editableTargeting(targeting) {
+  if (!usesPlatformTargeting(targeting)) return targeting;
+  const { min_app_version, max_app_version, ...editable } = targeting;
+  return editable;
+}
 
 export function iso(value) {
   return value ? new Date(value).toISOString().replace(/\.\d{3}Z$/, "Z") : null;
@@ -22,11 +29,14 @@ export function draftData(draft) {
     schema_version: draft.schemaVersion,
     revision: draft.revision,
     based_on_version_id: draft.basedOnVersionId,
-    targeting: draft.targeting,
+    targeting: editableTargeting(draft.targeting),
+    ...(usesPlatformTargeting(draft.targeting) && { has_inherited_version_limits:
+      Boolean(draft.targeting.min_app_version || draft.targeting.max_app_version) }),
     content: draft.content,
     change_note: draft.changeNote,
     scheduled_for: iso(draft.scheduledFor),
     schedule_failure: draft.scheduleFailure,
+    ...(draft.scheduleFailureDetails && { schedule_failure_details: draft.scheduleFailureDetails }),
     created_at: iso(draft.createdAt),
     updated_at: iso(draft.updatedAt),
   };
@@ -38,7 +48,10 @@ export function versionData(version) {
     layout_id: version.layoutId,
     version_number: version.versionNumber,
     schema_version: version.schemaVersion,
-    targeting: version.targeting,
+    targeting: editableTargeting(version.targeting),
+    ...(usesPlatformTargeting(version.targeting) && { has_inherited_version_limits:
+      Boolean(version.targeting.min_app_version || version.targeting.max_app_version) }),
+    ...(version.name && { name: version.name }),
     content: version.content,
     checksum: version.checksum,
     source_draft_id: version.sourceDraftId,

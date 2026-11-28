@@ -74,6 +74,7 @@ app.use(
       "If-None-Match",
       "X-Client-Mutation-Id",
       "X-App-Platform",
+      "X-UI-Layout-Targeting",
       "X-App-Version",
       "X-App-Locale",
       "X-Location-Id",

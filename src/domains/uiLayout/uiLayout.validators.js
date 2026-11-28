@@ -1,7 +1,7 @@
 import { UiLayoutError } from "./uiLayout.error.js";
 import { decodePageCursor } from "./uiLayout.pagination.js";
 import { CUSTOMER_HOME_LAYOUT_ID, UUID, OBJECT_ID, SEMVER, LOCALE, COUNTRY,
-  PLATFORMS } from "./uiLayout.constants.js";
+  PLATFORMS, PLATFORM_TARGETING_POLICY, PLATFORM_TARGETING_PLATFORMS } from "./uiLayout.constants.js";
 
 function invalid(path, message = "Invalid value.") {
   throw new UiLayoutError("UI_LAYOUT_INVALID_REQUEST", message, 400, [{ path, code: "INVALID_VALUE", message }]);
@@ -60,7 +60,7 @@ export function parsePreviewContext(body) {
     context.locale = body.locale;
   }
   if (body.platform !== undefined) {
-    if (!PLATFORMS.has(body.platform)) invalid("body.platform", "Unsupported platform.");
+    if (!PLATFORM_TARGETING_PLATFORMS.has(body.platform)) invalid("body.platform", "Unsupported platform.");
     context.platform = body.platform;
   }
   if (body.location_id !== undefined) {
@@ -112,8 +112,12 @@ export function parseHistoryList(req) {
 }
 
 export function parsePublicTarget(req) {
-  const platform = req.headers["x-app-platform"] ?? null;
-  if (platform !== null && !PLATFORMS.has(platform)) invalid("X-App-Platform");
+  const targetingPolicy = req.headers["x-ui-layout-targeting"];
+  const platformHeader = req.headers["x-app-platform"] ?? null;
+  const platformPolicy = targetingPolicy === PLATFORM_TARGETING_POLICY;
+  if (targetingPolicy !== undefined && !platformPolicy) invalid("X-UI-Layout-Targeting");
+  if (!platformPolicy && platformHeader !== null && !PLATFORMS.has(platformHeader)) invalid("X-App-Platform");
+  const platform = platformPolicy && !PLATFORM_TARGETING_PLATFORMS.has(platformHeader) ? null : platformHeader;
   const appVersion = req.headers["x-app-version"] ?? null;
   if (appVersion !== null && (typeof appVersion !== "string" || !SEMVER.test(appVersion))) invalid("X-App-Version");
   const locale = req.headers["x-app-locale"] ?? req.lang ?? null;
@@ -126,6 +130,7 @@ export function parsePublicTarget(req) {
   return {
     platform, appVersion, locale, locationId, countryCode,
     audience: req.user ? "logged_in" : "guest",
+    ...(platformPolicy && { targetingPolicy }),
   };
 }
 
@@ -149,12 +154,17 @@ export const versionIdValidator = requestValidator((req) => ({ id: parseVersionI
 export const previewIdValidator = requestValidator((req) => ({ id: parsePreviewId(req) }));
 
 export const createDraftValidator = requestValidator((req) => {
-  assertBodyKeys(req.body, ["layout_key", "name", "source", "change_note"],
+  assertBodyKeys(req.body, ["layout_key", "name", "source", "change_note", "targeting_policy"],
     ["layout_key", "name", "source"]);
   if (req.body.layout_key !== CUSTOMER_HOME_LAYOUT_ID) {
     throw new UiLayoutError("UI_LAYOUT_UNSUPPORTED_KEY", "Only customer_home is supported.", 400);
   }
-  return { name: req.body.name, source: req.body.source, changeNote: req.body.change_note ?? null };
+  const targetingPolicy = req.body.targeting_policy;
+  if (targetingPolicy !== undefined && targetingPolicy !== PLATFORM_TARGETING_POLICY) {
+    invalid("body.targeting_policy", "Unsupported targeting policy.");
+  }
+  return { name: req.body.name, source: req.body.source, changeNote: req.body.change_note ?? null,
+    ...(targetingPolicy && { targetingPolicy }) };
 });
 
 export const saveDraftValidator = requestValidator((req) => {
@@ -181,12 +191,15 @@ export const createPreviewValidator = requestValidator((req) => {
 });
 
 export const publishDraftValidator = requestValidator((req) => {
-  assertBodyKeys(req.body, ["revision", "mode", "scheduled_for", "change_note"],
+  assertBodyKeys(req.body, ["revision", "mode", "scheduled_for", "change_note", "replace_version_id"],
     ["revision", "mode", "change_note"]);
   return {
     id: parseDraftId(req), revision: requireRevision(req.body.revision),
     idempotencyKey: parseIdempotencyKey(req), mode: req.body.mode,
     scheduledFor: req.body.scheduled_for, changeNote: req.body.change_note,
+    ...(req.body.replace_version_id !== undefined && {
+      replaceVersionId: requireUuid(req.body.replace_version_id, "body.replace_version_id"),
+    }),
   };
 });
 
