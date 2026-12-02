@@ -150,7 +150,7 @@ export const AssistantEvent = make("AssistantEvent", {
   type: { type: String, required: true, enum: ["message_accepted", "memory_saved", "memory_forgotten", "manual_ai_block", "manual_ai_restore",
     "uncertain_run_charged_reservation", "run_failed_before_dispatch", "provider_attempt_reserved", "provider_charge_uncertain",
     "run_completed", "run_failed_after_dispatch", "interrupted_attempt_needs_review", "bundle_generation_queued", "admin_plan_ready", "subject_resolved", "admin_chat_reviewed", "admin_observations_reviewed", "admin_review_candidates_viewed", "admin_review_dismissed",
-    "dietary_warning_recorded", "dietary_warning_edited", "dietary_warning_removed"] },
+    "dietary_warning_recorded", "dietary_warning_edited", "dietary_warning_removed", "booking_review_message_retained"] },
   detail: { type: Schema.Types.Mixed }, expiresAt: { type: Date, required: true },
 }, [[{ owner: 1, createdAt: -1 }], [{ owner: 1, type: 1, _id: -1 }, {}], [{ type: 1, createdAt: -1, owner: 1 }, {}], ttl]);
 

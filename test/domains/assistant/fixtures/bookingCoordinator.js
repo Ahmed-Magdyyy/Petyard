@@ -29,7 +29,11 @@ export function bookingCoordinatorFixture(t) {
     assert.equal(doc.validateSync(), undefined); f.messages.push(doc.toObject()); return [doc];
   });
   t.mock.method(AssistantEvent, "create", async ([record], { session }) => {
-    assert.equal(session, f.session); assert.equal(session.active, true); f.events.push(clone(record)); return [{ _id: oid() }];
+    assert.equal(session, f.session); assert.equal(session.active, true);
+    const event = new AssistantEvent(record);
+    await event.validate();
+    f.events.push(clone(record));
+    return [event];
   });
   f.proposals = []; f.otherPets = []; f.assertTransactionReads = true; f.resolveCalls = 0;
   for (const [Model, key] of [[AssistantAccount, "account"], [AssistantChat, "chat"]]) {
