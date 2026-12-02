@@ -1,7 +1,9 @@
 import { reject } from "./assistant.errors.js";
 
 function matchesDefinition(definition, expected) {
-  if (!definition || Object.keys(definition).some(key => key !== "fields") || !Array.isArray(definition.fields) ||
+  // Atlas may include the default single partition even when the index definition omitted it.
+  if (!definition || Object.keys(definition).some(key => key !== "fields" && !(key === "numPartitions" && definition[key] === 1)) ||
+      !Array.isArray(definition.fields) ||
       definition.fields.length !== expected.fields.length) return false;
   return expected.fields.every(field => {
     const actual = definition.fields.filter(row => row?.path === field.path);

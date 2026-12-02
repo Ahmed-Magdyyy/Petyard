@@ -156,8 +156,12 @@ test("read-only vector readiness verifies the latest definition on every active 
   } };
   assert.deepEqual(await assertReferenceVectorIndex(collection), { id: "fictional-index-id", name: referenceVectorIndex.name, version: 2 });
   row.latestDefinition.fields.reverse(); assert.ok(await assertReferenceVectorIndex(collection));
+  row.latestDefinition.numPartitions = 1;
+  row.statusDetail[0].mainIndex.definition.numPartitions = 1;
+  assert.ok(await assertReferenceVectorIndex(collection));
   for (const mutate of [index => { index.status = "BUILDING"; }, index => { index.status = "STALE"; }, index => { index.queryable = false; },
     index => { index.type = "search"; }, index => { index.latestDefinition.fields[0].numDimensions = 3072; },
+    index => { index.latestDefinition.numPartitions = 2; },
     index => { index.latestDefinition.fields.pop(); }, index => { index.statusDetail = []; },
     index => { index.statusDetail[0].mainIndex.definitionVersion.version = 1; },
     index => { index.statusDetail[0].mainIndex.definition.fields[0].similarity = "dotProduct"; },
@@ -166,6 +170,6 @@ test("read-only vector readiness verifies the latest definition on every active 
     row = readyIndex(); mutate(row);
     await assert.rejects(assertReferenceVectorIndex(collection), { code: "reference_vector_index_unavailable" });
   }
-  assert.equal(reads, 15);
+  assert.equal(reads, 17);
   await assert.rejects(assertReferenceVectorIndex({ aggregate() { throw new Error("unsupported/denied"); } }), { code: "reference_vector_index_unavailable" });
 });
