@@ -29,6 +29,10 @@ export function usesPlatformTargeting(targeting) {
   return targeting?.policy === PLATFORM_TARGETING_POLICY;
 }
 
+export function isWebPlatform(platform) {
+  return platform === "web" || platform === "mobile_web";
+}
+
 function coversAllPlatforms(rule) {
   return usesPlatformTargeting(rule)
     ? rule.platforms.length === PLATFORM_TARGETING_PLATFORMS.size
@@ -63,6 +67,7 @@ export function matchesTargeting(targeting, request) {
   if (!listMatches(rule.country_codes, request.countryCode)) return false;
   if (!listMatches(rule.location_ids, request.locationId)) return false;
   if (rule.audience !== "all" && rule.audience !== request.audience) return false;
+  if (usesPlatformTargeting(rule) && isWebPlatform(request.platform)) return true;
   if (rule.min_app_version && (!request.appVersion ||
     compareVersions(request.appVersion, rule.min_app_version) < 0)) return false;
   if (rule.max_app_version && (!request.appVersion ||
@@ -84,6 +89,8 @@ export function targetingOverlaps(first, second) {
     if (!listsOverlap(a[field], b[field])) return false;
   }
   if (a.audience !== "all" && b.audience !== "all" && a.audience !== b.audience) return false;
+  if (usesPlatformTargeting(a) && a.platforms.some((platform) =>
+    isWebPlatform(platform) && b.platforms.includes(platform))) return true;
   if (a.max_app_version && b.min_app_version &&
     compareVersions(a.max_app_version, b.min_app_version) < 0) return false;
   if (b.max_app_version && a.min_app_version &&

@@ -118,6 +118,15 @@ test("validates target fields and selects the highest priority compatible versio
   assert.equal(UI_LAYOUT_CATALOG.capabilities.chatbot_fab_draft_storage, true);
 });
 
+test("platform-policy web delivery and overlap ignore inherited version limits", () => {
+  const older = { policy: "platform_v1", platforms: ["web"], max_app_version: "5.1.9" };
+  const newer = { policy: "platform_v1", platforms: ["web"], min_app_version: "5.2.0" };
+  assert.equal(matchesTargeting(newer, { platform: "web" }), true);
+  assert.equal(targetingOverlaps(older, newer), true);
+  assert.equal(targetingOverlaps({ ...older, platforms: ["android"] }, { ...newer, platforms: ["android"] }), false);
+  assert.equal(matchesTargeting({ platforms: ["web"], min_app_version: "5.2.0" }, { platform: "web" }), false);
+});
+
 test("all five fixed destinations can be reordered and disabled, but home stays enabled", () => {
   const keys = ["profile", "orders", "favorites", "videos", "home"];
   const layout = content();

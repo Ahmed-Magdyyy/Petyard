@@ -1,8 +1,7 @@
 import { SEMVER, UI_LAYOUT_PRODUCT_REFERENCE_FORMAT, PLATFORM_TARGETING_PLATFORMS } from "./uiLayout.constants.js";
-import { compareVersions, usesPlatformTargeting } from "./uiLayout.targeting.js";
+import { compareVersions, isWebPlatform, usesPlatformTargeting } from "./uiLayout.targeting.js";
 import { collectLayoutReferences } from "./uiLayout.productReferences.js";
 
-// No compatible customer release has been agreed yet. Unset/invalid means no publication.
 export function getIdOnlyMinimumAppVersion() {
   const value = process.env.UI_BUILDER_ID_ONLY_MIN_APP_VERSION;
   return typeof value === "string" && SEMVER.test(value) ? value : null;
@@ -10,6 +9,11 @@ export function getIdOnlyMinimumAppVersion() {
 
 export function getExtensionsMinimumAppVersion() {
   const value = process.env.UI_BUILDER_EXTENSIONS_MIN_APP_VERSION;
+  return typeof value === "string" && SEMVER.test(value) ? value : null;
+}
+
+export function getNativePlatformMinimumVersion() {
+  const value = process.env.UI_BUILDER_NATIVE_MIN_APP_VERSION;
   return typeof value === "string" && SEMVER.test(value) ? value : null;
 }
 
@@ -39,10 +43,11 @@ export function getPlatformRenderers(minimum = getIdOnlyMinimumAppVersion(),
   };
   return Object.fromEntries([...PLATFORM_TARGETING_PLATFORMS].map((platform) => [
     platform, Object.fromEntries(Object.entries(gates).map(([feature, gate]) => {
-      const floor = configured?.[platform]?.[feature];
-      if (!gate || typeof floor !== "string" || !SEMVER.test(floor)) return [feature, null];
-      const native = platform === "ios" || platform === "android";
-      return [feature, native && compareVersions(floor, gate) < 0 ? gate : floor];
+      const approval = configured?.[platform]?.[feature];
+      if (approval === true) return [feature, true];
+      if (typeof approval !== "string" || !SEMVER.test(approval)) return [feature, null];
+      if (isWebPlatform(platform)) return [feature, approval];
+      return [feature, gate && (compareVersions(approval, gate) < 0 ? gate : approval)];
     })),
   ]));
 }
@@ -52,21 +57,23 @@ export function inspectPublicationCompatibility(content, targeting, minimum, ext
     return inspectClientCompatibility(content, targeting, minimum, extensionsMinimum);
   }
   return requiredFeatures(content).flatMap((feature) => targeting.platforms
-    .filter((platform) => {
-      const floor = renderers[platform]?.[feature];
-      return !floor || (targeting.max_app_version && compareVersions(floor, targeting.max_app_version) > 0);
-    })
+    .filter((platform) => !renderers[platform]?.[feature])
     .map((platform) => ({
       path: "targeting.platforms", code: "PLATFORM_FEATURE_UNSUPPORTED", platform, feature,
-      message: "No approved customer renderer supports this feature within this platform's saved scope.",
+      message: "This feature is not approved on the selected platform.",
       allowed_actions: ["change_platforms", "change_content", "request_renderer_approval"],
     })));
 }
 
-export function supportsPlatformContent(content, request, renderers) {
+export function supportsPlatformContent(content, request, renderers, nativeMinimum) {
   return requiredFeatures(content).every((feature) => {
-    const floor = renderers[request.platform]?.[feature];
-    return floor && request.appVersion && compareVersions(request.appVersion, floor) >= 0;
+    const approval = renderers[request.platform]?.[feature];
+    if (!approval) return false;
+    if (isWebPlatform(request.platform)) return true;
+    const featureMinimum = approval === true ? nativeMinimum : approval;
+    return request.appVersion && featureMinimum &&
+      compareVersions(request.appVersion, featureMinimum) >= 0 &&
+      (!nativeMinimum || compareVersions(request.appVersion, nativeMinimum) >= 0);
   });
 }
 

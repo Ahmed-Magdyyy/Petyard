@@ -111,7 +111,7 @@ function content() {
   };
 }
 
-function fixture({ getOrSet, getMinimumAppVersion, getExtensionsMinimumVersion, getRenderers,
+function fixture({ getOrSet, getMinimumAppVersion, getExtensionsMinimumVersion, getRenderers, getNativeMinimumVersion,
   inspectReferences = async () => [] } = {}) {
   sequence = 0;
   objectSequence = 0;
@@ -123,7 +123,8 @@ function fixture({ getOrSet, getMinimumAppVersion, getExtensionsMinimumVersion, 
   };
   let clock = new Date("2026-09-24T00:00:00Z");
   const service = createUiLayoutService({
-    ...models, inspectReferences, getMinimumAppVersion, getExtensionsMinimumVersion, getRenderers, uuid, now: () => clock,
+    ...models, inspectReferences, getMinimumAppVersion, getExtensionsMinimumVersion, getRenderers,
+    getNativeMinimumVersion, uuid, now: () => clock,
     getOrSet: getOrSet ?? (async (_key, _ttl, fetchFresh) => fetchFresh()),
     startSession: async () => ({ withTransaction: async (fn) => fn(), endSession: async () => {} }),
   });
@@ -222,6 +223,38 @@ test("platform compatibility blocks all unsupported platforms and falls back wit
   }
   assert.equal((await service.getPublic(publicTarget("android", "5.2.1"))).version_id, published.version_id);
   await assert.rejects(service.getPublic({ platform: "android" }), (error) => error.code === "UI_LAYOUT_NOT_PUBLISHED");
+});
+
+test("platform approval permits publication independently and gates only native delivery by version", async () => {
+  let nativeMinimum = null;
+  const platforms = ["web", "mobile_web", "ios", "android"];
+  const renderers = Object.fromEntries(platforms.map((platform) => [platform, { id_only_v1: true }]));
+  const cache = new Map();
+  const { service } = fixture({
+    getMinimumAppVersion: () => null,
+    getRenderers: () => renderers,
+    getNativeMinimumVersion: () => nativeMinimum,
+    getOrSet: async (key, _ttl, fresh) => {
+      if (!cache.has(key)) cache.set(key, await fresh());
+      return cache.get(key);
+    },
+  });
+  const fallback = await service.publish(releaseInput(await platformDraft(service, "Standard")));
+  const approved = await platformDraft(service, "All platforms", { priority: 1 }, idOnlyContent());
+  const validation = await service.validateDraft({ id: approved.id });
+  assert.equal(validation.valid, true);
+  assert.deepEqual(validation.warnings, []);
+  const featured = await service.publish(releaseInput(approved));
+  for (const platform of ["web", "mobile_web"]) {
+    assert.equal((await service.getPublic(publicTarget(platform))).version_id, featured.version_id);
+  }
+  assert.equal((await service.getPublic(publicTarget("android", "5.2.0"))).version_id, fallback.version_id);
+  nativeMinimum = "5.2.0";
+  for (const platform of ["android", "ios"]) {
+    assert.equal((await service.getPublic(publicTarget(platform, "5.1.8"))).version_id, fallback.version_id);
+    assert.equal((await service.getPublic(publicTarget(platform))).version_id, fallback.version_id);
+    assert.equal((await service.getPublic(publicTarget(platform, "5.2.0"))).version_id, featured.version_id);
+  }
 });
 
 test("exact-scope replacement, scheduled conflicts, rollback, and legacy conversion preserve recorded scopes", async () => {

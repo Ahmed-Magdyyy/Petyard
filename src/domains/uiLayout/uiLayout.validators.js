@@ -118,8 +118,14 @@ export function parsePublicTarget(req) {
   if (targetingPolicy !== undefined && !platformPolicy) invalid("X-UI-Layout-Targeting");
   if (!platformPolicy && platformHeader !== null && !PLATFORMS.has(platformHeader)) invalid("X-App-Platform");
   const platform = platformPolicy && !PLATFORM_TARGETING_PLATFORMS.has(platformHeader) ? null : platformHeader;
-  const appVersion = req.headers["x-app-version"] ?? null;
-  if (appVersion !== null && (typeof appVersion !== "string" || !SEMVER.test(appVersion))) invalid("X-App-Version");
+  const versionHeader = req.headers["x-app-version"];
+  let appVersion = null;
+  if (versionHeader !== undefined) {
+    const version = typeof versionHeader === "string" &&
+      /^([^+]+)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(versionHeader)?.[1];
+    if (!version || !SEMVER.test(version)) invalid("X-App-Version");
+    appVersion = version;
+  }
   const locale = req.headers["x-app-locale"] ?? req.lang ?? null;
   if (locale !== null && (typeof locale !== "string" || !LOCALE.test(locale))) invalid("X-App-Locale");
   const locationId = req.headers["x-location-id"] ?? null;

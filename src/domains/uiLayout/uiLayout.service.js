@@ -19,7 +19,7 @@ import { inspectLayoutReferences } from "./uiLayout.references.js";
 import { beforePageFilter, encodePageCursor } from "./uiLayout.pagination.js";
 import { iso, draftData, versionData, publicData } from "./uiLayout.serialization.js";
 import { inspectClientCompatibility, getIdOnlyMinimumAppVersion, getExtensionsMinimumAppVersion,
-  usesUiLayoutExtensions, getPlatformRenderers, inspectPublicationCompatibility,
+  usesUiLayoutExtensions, getPlatformRenderers, getNativePlatformMinimumVersion, inspectPublicationCompatibility,
   supportsPlatformContent } from "./uiLayout.compatibility.js";
 
 const MAX_CHANGE_NOTE = 500;
@@ -89,6 +89,7 @@ export function createUiLayoutService({
   getMinimumAppVersion = getIdOnlyMinimumAppVersion,
   getExtensionsMinimumVersion = getExtensionsMinimumAppVersion,
   getRenderers = getPlatformRenderers,
+  getNativeMinimumVersion = getNativePlatformMinimumVersion,
 } = {}) {
   let storageReady;
   async function ensureStorageReady() {
@@ -687,13 +688,14 @@ export function createUiLayoutService({
     const extensionsMinimum = getExtensionsMinimumVersion();
     const platformPolicy = request.targetingPolicy === PLATFORM_TARGETING_POLICY;
     const renderers = platformPolicy ? getRenderers(minimum, extensionsMinimum) : null;
+    const nativeMinimum = platformPolicy ? getNativeMinimumVersion() : null;
     const targetKey = checksum({
       platform: request.platform ?? null, appVersion: request.appVersion ?? null,
       locale: request.locale ?? null, countryCode: request.countryCode ?? null,
       locationId: request.locationId ?? null, audience: request.audience ?? "guest",
       idOnlyMinimumAppVersion: minimum,
       extensionsMinimumAppVersion: extensionsMinimum,
-      ...(platformPolicy && { targetingPolicy: request.targetingPolicy, renderers }),
+      ...(platformPolicy && { targetingPolicy: request.targetingPolicy, renderers, nativeMinimum }),
     });
     return getOrSet(`ui-layout:${layout.id}:epoch:${layout.publishedEpoch ?? 0}:${targetKey}`,
       300, async () => {
@@ -706,7 +708,7 @@ export function createUiLayoutService({
           if (!version) fail("UI_LAYOUT_PUBLICATION_MISSING", "Published layout is unavailable.", 503);
           const legacyCompatible = usesPlatformTargeting(version.targeting) ||
             !inspectClientCompatibility(version.content, version.targeting, minimum, extensionsMinimum).length;
-          if (legacyCompatible && (!platformPolicy || supportsPlatformContent(version.content, request, renderers))) {
+          if (legacyCompatible && (!platformPolicy || supportsPlatformContent(version.content, request, renderers, nativeMinimum))) {
             return publicData(version);
           }
           candidates = candidates.filter((row) => row.versionId !== selected.versionId);

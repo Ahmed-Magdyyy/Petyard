@@ -75,6 +75,11 @@ test("platform negotiation and admin selection keep legacy rules isolated", () =
   assert.equal(parsePublicTarget({ headers: { "x-app-platform": "web" } }).targetingPolicy, undefined);
   assert.throws(() => parsePublicTarget({ headers: { "x-app-platform": "mobile_web" } }), { statusCode: 400 });
   assert.throws(() => parsePublicTarget({ headers: { ...policy, "x-app-version": "5.1" } }), { statusCode: 400 });
+  assert.equal(parsePublicTarget({ headers: { ...policy, "x-app-platform": "ios",
+    "x-app-version": "5.2.0+51" } }).appVersion, "5.2.0");
+  for (const version of ["5.2.0+", "5.2.0+51."]) {
+    assert.throws(() => parsePublicTarget({ headers: { ...policy, "x-app-version": version } }), { statusCode: 400 });
+  }
   for (const platforms of [undefined, [], null, "web", ["web", "web"], ["unknown"]]) {
     assert.equal(inspectTargeting({ policy: "platform_v1", platforms }).errors[0].path, "targeting.platforms");
   }

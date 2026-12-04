@@ -31,7 +31,8 @@ test("renderer registry requires explicit approval and preserves native release 
     else process.env[name] = previous;
   });
   process.env[name] = JSON.stringify({
-    android: { id_only_v1: "5.1.8", banner_carousel: "5.2.0" },
+    android: { id_only_v1: "5.1.8", banner_carousel: "5.2.0", subcategory_actions: false },
+    web: { id_only_v1: true },
     mobile_web: { id_only_v1: "1.0.0", banner_carousel: "bad" },
   });
   const configured = getPlatformRenderers("5.1.9", "5.1.9");
@@ -40,6 +41,9 @@ test("renderer registry requires explicit approval and preserves native release 
   assert.equal(configured.mobile_web.id_only_v1, "1.0.0");
   assert.equal(configured.mobile_web.banner_carousel, null);
   assert.equal(configured.ios.id_only_v1, null);
+  assert.equal(configured.android.subcategory_actions, null);
+  assert.equal(getPlatformRenderers(null, null).web.id_only_v1, true);
+  assert.equal(getPlatformRenderers(null, null).mobile_web.id_only_v1, "1.0.0");
   assert.equal(getPlatformRenderers("5.1.9", null).android.banner_carousel, null);
   process.env[name] = "{";
   assert.deepEqual(getPlatformRenderers("5.1.9", "5.1.9").android,
