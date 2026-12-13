@@ -6,6 +6,7 @@ import jwt from "jsonwebtoken";
 import { UserModel } from "../../../src/domains/user/user.model.js";
 import { ApiError } from "../../../src/shared/utils/ApiError.js";
 import { globalError } from "../../../src/shared/middlewares/errorMiddleware.js";
+import { i18nMiddleware } from "../../../src/shared/middlewares/i18nMiddleware.js";
 import { createBundleCatalogService } from "../../../src/domains/bundle/bundle.customer-service.js";
 import { createBundleCatalogRouter } from "../../../src/domains/bundle/bundle.customer-routes.js";
 
@@ -33,9 +34,10 @@ async function fixture(t) {
     async listPublishedBundles(cursor, limit) { f.reads.push("list"); return structuredClone(f.rows.filter(row => row.status === "published" && row.origin === "manual" && (!cursor || row._id < cursor))
       .sort((a, b) => b._id.localeCompare(a._id)).slice(0, limit)); },
     async findPublishedBundle(value) { f.reads.push("get"); return structuredClone(f.rows.find(row => row._id === value && row.status === "published" && row.origin === "manual") ?? null); },
+    async findCustomerBundlesByIds(ids) { f.reads.push("batch"); f.batchIds = ids; return structuredClone(f.rows.filter(row => ids.includes(row._id))); },
     async findBundleProducts(ids, warehouseId) { f.reads.push("products"); f.productWarehouses.push(warehouseId); return structuredClone(f.products.filter(row => ids.includes(row._id))); },
   };
-  const app = express(); app.use("/bundles", createBundleCatalogRouter({ application: createBundleCatalogService(db) }));
+  const app = express(); app.use(i18nMiddleware); app.use("/bundles", createBundleCatalogRouter({ application: createBundleCatalogService(db) }));
   app.use((_req, res) => res.status(404).json({ message: "Route not found" })); app.use(globalError);
   const server = await new Promise((resolve, reject) => { const instance = app.listen(0, "127.0.0.1", () => resolve(instance)); instance.on("error", reject); });
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
@@ -88,18 +90,54 @@ test("composed customer list/detail use actual service and shared response contr
   for (const role of ["admin", "moderator", "superAdmin"]) { f.actor.role = role; assert.equal((await f.request(`?${parameters}`)).status, 200); }
 });
 
-test("wrong warehouse, paused records and depleted selected-warehouse stock are unavailable without fallback or writes", async t => {
+test("depleted stock stays off the listing but can be opened in its own warehouse", async t => {
   const f = await fixture(t);
   f.product.warehouseStocks[1].quantity = 1;
   assert.deepEqual((await f.request(`?warehouseId=${other}&language=en`)).body, { data: [], results: 0, nextCursor: null });
-  assert.equal((await f.request(`/${id(1)}?warehouseId=${other}&language=en`)).status, 404);
+  const depleted = await f.request(`/${id(1)}?warehouseId=${other}&language=en`);
+  assert.equal(depleted.status, 200);
+  assert.equal(depleted.body.data.stock, 0);
+  assert.equal(depleted.body.data.inStock, false);
   f.product.warehouseStocks[0].quantity = 1;
-  assert.equal((await f.request(`/${id(1)}?${parameters}`)).status, 404);
+  assert.equal((await f.request(`/${id(1)}?${parameters}`)).body.data.stock, 0);
   assert.deepEqual((await f.request(`?${parameters}`)).body.data, []);
   f.product.warehouseStocks[0].quantity = 7; f.rows[0].status = "paused";
   assert.equal((await f.request(`/${id(1)}?${parameters}`)).status, 404);
   assert.equal((await f.request(`/${id(1)}/publish?${parameters}`, {}, "POST")).status, 404);
   assert.equal(f.rows[0].status, "paused"); assert.equal(f.product.warehouseStocks[0].quantity, 7);
+});
+
+test("public Home batch returns ordered localized cards, zero stock and a safe result for every requested ID", async t => {
+  const f = await fixture(t);
+  f.rows[0].desc_en = "English description";
+  f.rows[0].desc_ar = "وصف الباقة";
+  f.rows.push(
+    { ...f.rows[0], _id: id(2), status: "paused", name_ar: "باقة متوقفة" },
+    { ...f.rows[0], _id: id(3), status: "draft", name_ar: "Private draft title" },
+    { ...f.rows[0], _id: id(4), components: [{ productId: p, productType: "SIMPLE", quantity: 8 }] },
+    { ...f.rows[0], _id: id(5), components: [{ productId: "b00000000000000000000002", productType: "SIMPLE", quantity: 1 }] },
+  );
+  const ids = [5, 4, 2, 1, 3, 6, 1].map(id);
+  const { status, body } = await f.request(`/batch?warehouse=${w}&ids=${ids.join(",")}`, { authorization: "", "accept-language": "ar-EG" });
+  assert.equal(status, 200);
+  assert.equal(body.results, ids.length);
+  assert.deepEqual(body.data.map(row => row.id), ids);
+  assert.deepEqual(f.batchIds, [...new Set(ids)]);
+  assert.equal(f.reads.filter(read => read === "products").length, 1);
+  assert.deepEqual(body.data.map(row => row.reason ?? row.stock), ["not_in_warehouse", 0, "paused", 3, "not_found", "not_found", 3]);
+  assert.equal(body.data[1].available, true);
+  assert.equal(body.data[1].inStock, false);
+  assert.equal(body.data[3].description, "وصف الباقة");
+  assert.equal(body.data[3].components[0].productId, p);
+  assert.deepEqual(body.data[2], { id: id(2), available: false, reason: "paused", name: "باقة متوقفة", image: null });
+  assert.equal(body.data[4].name, "الباقة غير متاحة");
+  assert.equal(JSON.stringify(body).includes("Private draft title"), false);
+  assert.equal((await f.request(`/batch?warehouse=${w}&ids=${id(1)}&language=en`, { "accept-language": "ar" })).body.data[0].description, "English description");
+  for (const path of [
+    `/batch?warehouse=${w}`, `/batch?warehouse=${w}&ids=bad`, `/batch?warehouse=${w}&ids=${Array(21).fill(id(1)).join(",")}`,
+    `/batch?warehouse=${w}&ids=${id(1)}&language=fr`, `/batch?warehouseId=${w}&ids=${id(1)}`,
+  ]) assert.equal((await f.request(path)).status, 400);
+  assert.equal((await f.request(`/${id(5)}?${parameters}`)).status, 404);
 });
 
 test("empty filtered HTTP pages keep a cursor for later eligible bundles and re-read current price", async t => {

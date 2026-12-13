@@ -35,12 +35,13 @@ function image(product, sku) {
 }
 
 // Customer projection only. Management's editable price is the fixed selling price.
-export function buildBundleProductCard({ bundle, warehouse, products, lang = "en" }) {
+export function buildBundleProductCard({ bundle, warehouse, products, lang = "en", allowOutOfStock = false }) {
   if (!bundle || !supportedBundleOrigin(bundle) || bundle.status !== "published" || !isWarehouseOperational(warehouse)) return null;
   const components = bundle.components.map(row => ({ productId: String(row.productId), productType: row.productType,
     variantId: row.variantId == null ? null : String(row.variantId), quantity: row.quantity }));
   const availability = previewFixedBundle({ components, pricePiastres: bundle.pricePiastres, warehouseId: String(warehouse._id), products });
-  if (availability.availableBundles < 1 || bundle.pricePiastres <= 0) return null;
+  const inStock = availability.availableBundles > 0;
+  if ((!inStock && !(allowOutOfStock && availability.allComponentsAssigned)) || bundle.pricePiastres <= 0) return null;
   const original = bundleOriginalPricePiastres(components, products);
   // A changed component price must never turn a discount card into an overcharge.
   if (bundle.pricePiastres > original) return null;
@@ -53,7 +54,7 @@ export function buildBundleProductCard({ bundle, warehouse, products, lang = "en
   });
   return { id: String(bundle._id), slug: null, name: pickLocalizedField(bundle, "name", language), type: "BUNDLE", isActive: true,
     category: null, subcategory: null, brand: null, price: fromPiastres(original), discountedPrice: fromPiastres(bundle.pricePiastres),
-    promotion: null, stock: availability.availableBundles, inStock: true, image: included.find(row => row.image)?.image ?? null,
+    promotion: null, stock: availability.availableBundles, inStock, image: included.find(row => row.image)?.image ?? null,
     hasVariants: false, ratingAverage: 0, ratingCount: 0, currency: "EGP", warehouseId: availability.warehouseId,
     revision: bundle.revision, originalPricePiastres: original, sellingPricePiastres: bundle.pricePiastres, components: included };
 }

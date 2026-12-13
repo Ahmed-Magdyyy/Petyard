@@ -2,7 +2,7 @@ import express from "express";
 import { ApiError } from "../../shared/utils/ApiError.js";
 import { bundleCatalogService } from "./bundle.customer-service.js";
 import { createBundleCatalogController } from "./bundle.customer-controller.js";
-import { listBundleCatalogValidator, getBundleCatalogValidator } from "./bundle.customer-validators.js";
+import { batchBundleCatalogValidator, listBundleCatalogValidator, getBundleCatalogValidator } from "./bundle.customer-validators.js";
 
 // Mounted after management paths so /admin is never treated as a customer bundle ID.
 export function createBundleCatalogRouter({ application = bundleCatalogService } = {}) {
@@ -15,6 +15,7 @@ export function createBundleCatalogRouter({ application = bundleCatalogService }
     } catch (error) { next(error); }
   });
   router.get("/", listBundleCatalogValidator, controller.list);
+  router.get("/batch", batchBundleCatalogValidator, controller.batch);
   router.get("/:bundleId", getBundleCatalogValidator, controller.get);
   return router;
 }

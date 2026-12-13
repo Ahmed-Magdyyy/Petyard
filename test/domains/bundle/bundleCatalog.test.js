@@ -83,8 +83,8 @@ test("paused, draft, AI, malformed or invalid-revision source records are not pr
   }
 });
 
-test("missing/depleted stock and invalid comparison prices are omitted, and detail returns the same unavailable response", async () => {
-  for (const change of [f => { f.products = []; }, f => { f.products[0].warehouseStocks[0].quantity = 1; },
+test("missing warehouse assignments and invalid comparison prices are omitted from list and detail", async () => {
+  for (const change of [f => { f.products = []; }, f => { f.products[0].warehouseStocks.shift(); },
     f => { f.products[0].isActive = false; }, f => { f.products[0].price = undefined; },
     f => { f.products[0].price = 50; }, f => { f.rows[0].pricePiastres = 0; }, f => { f.rows[0].pricePiastres = 0.5; }]) {
     const f = fixture(); change(f); assert.deepEqual(await f.service.list(actor, query()), { bundles: [], nextCursor: null });
@@ -92,7 +92,7 @@ test("missing/depleted stock and invalid comparison prices are omitted, and deta
   }
   const f = fixture(); await assert.rejects(f.service.get(actor, id(2), query()), { code: "BUNDLE_NOT_FOUND" });
   f.products[0].warehouseStocks[1].quantity = 1;
-  await assert.rejects(f.service.get(actor, id(1), query({ warehouseId: other })), { code: "BUNDLE_NOT_FOUND" });
+  assert.equal((await f.service.get(actor, id(1), query({ warehouseId: other }))).bundle.stock, 0);
 });
 
 test("bounded candidate pagination advances through an empty filtered page without skipping eligible later records", async () => {
@@ -109,7 +109,7 @@ test("bounded candidate pagination advances through an empty filtered page witho
 test("each request re-reads prices, stock and publication status instead of reusing an old card", async () => {
   const f = fixture(); assert.equal((await f.service.get(actor, id(1), query())).bundle.price, 200);
   f.products[0].price = 90; assert.equal((await f.service.get(actor, id(1), query())).bundle.price, 180);
-  f.products[0].warehouseStocks[0].quantity = 1; await assert.rejects(f.service.get(actor, id(1), query()), { statusCode: 404 });
+  f.products[0].warehouseStocks[0].quantity = 1; assert.equal((await f.service.get(actor, id(1), query())).bundle.stock, 0);
   f.products[0].warehouseStocks[0].quantity = 7; f.rows[0].status = "paused";
   await assert.rejects(f.service.get(actor, id(1), query()), { statusCode: 404 });
 });
@@ -170,7 +170,7 @@ test("X in warehouses 1/2/4 and Y in 2/3/4 make the same bundle visible only in 
   assert.equal(two.id, four.id); assert.equal(two.warehouseId, warehouse(2)); assert.equal(four.warehouseId, warehouse(4));
   assert.equal(two.stock, 2); assert.equal(four.stock, 1); assert.equal(two.discountedPrice, four.discountedPrice);
   f.products[1].warehouseStocks.find(row => row.warehouse === warehouse(2)).quantity = 0;
-  await assert.rejects(f.service.get(actor, id(1), query({ warehouseId: warehouse(2) })), { statusCode: 404 });
+  assert.equal((await f.service.get(actor, id(1), query({ warehouseId: warehouse(2) }))).bundle.stock, 0);
   assert.equal((await f.service.get(actor, id(1), query({ warehouseId: warehouse(4) }))).bundle.stock, 1);
 });
 

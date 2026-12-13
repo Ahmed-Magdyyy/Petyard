@@ -79,6 +79,8 @@ export function validateObject(schema, value, code = "invalid_tool_arguments") {
   visit(schema, value);
 }
 
+export const MAX_PROVIDER_REQUEST_BYTES = 24000;
+
 export function validateRequest(request) {
   if (!object(request)) fail("invalid_request");
   const { instructions, messages, tools = [], outputSchema, limits, signal, onTextDelta } = request;
@@ -96,7 +98,7 @@ export function validateRequest(request) {
         typeof message.content !== "string" ||
         (message.role === "tool" && (typeof message.callId !== "string" || !message.callId))) fail("invalid_messages");
   }
-  if (Buffer.byteLength(JSON.stringify(request, (key, value) => key === "signal" ? undefined : value)) > 24000) fail("input_limit");
+  if (Buffer.byteLength(JSON.stringify(request, (key, value) => key === "signal" ? undefined : value)) > MAX_PROVIDER_REQUEST_BYTES) fail("input_limit");
   const names = new Set();
   for (const tool of tools) {
     if (!object(tool) || !/^[a-z][a-z0-9_]{0,63}$/.test(tool.name) || names.has(tool.name) ||

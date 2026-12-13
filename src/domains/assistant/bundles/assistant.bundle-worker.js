@@ -9,7 +9,7 @@ import { runPurposes } from "../shared/assistant.purpose.js";
 import { AssistantError, reject } from "../shared/assistant.errors.js";
 import { requireAnalyticsActor } from "../admin/assistant.admin-access.js";
 import { createAssistantAdapter } from "../providers/assistantProvider.js";
-import { AssistantProviderError } from "../providers/providerContract.js";
+import { AssistantProviderError, validateRequest } from "../providers/providerContract.js";
 import { ManualBundle } from "../../bundle/bundle.model.js";
 import * as bundles from "../../bundle/bundle.repository.js";
 import { previewFixedBundle } from "../../bundle/bundle.components.js";
@@ -88,6 +88,7 @@ export async function prepareBundleGeneration(id, config, evidenceReader = readB
   await requireScope(candidate, config);
   if (!candidate.deadline || candidate.deadline <= new Date()) reject("queue_expired", 503);
   const context = buildBundleGenerationRequest(await evidenceReader(candidate.bundleWindowEnd), config);
+  validateRequest(context.request);
   return transaction(async session => {
     const run = await AssistantRun.findOne(queued(id)).session(session);
     if (!run) return null;
@@ -121,7 +122,8 @@ export async function finishBundleGeneration(prepared, result, error, { dispatch
     const run = await AssistantRun.findOne({ _id: prepared.run._id, owner: prepared.run.owner, purpose,
       attempt: prepared.run.attempt, status: { $in: ["dispatching", "uncertain"] }, accounting: "reserved" }).session(session);
     if (!run) return null;
-    const usage = !dispatched ? noUsage : result && result.serviceTier !== "default" ? null : result?.usage ?? error?.usage ?? null;
+    const noCharge = !dispatched || error instanceof AssistantProviderError && error.chargeExposure === "none";
+    const usage = noCharge ? noUsage : result && result.serviceTier !== "default" ? null : result?.usage ?? error?.usage ?? null;
     const settled = await settleCost(run, usage, session);
     run.providerRequestId = result?.providerRequestId ?? error?.providerRequestId ?? null;
     run.latencyMs = result?.latencyMs ?? error?.latencyMs ?? null;

@@ -10,5 +10,9 @@ export function createBundleCatalogController(application) {
       const { bundle } = await application.get(req.user, req.params.bundleId, req.query);
       res.json({ data: bundle });
     }),
+    batch: asyncHandler(async (req, res) => {
+      const data = await application.batch(req.query, req.lang);
+      res.json({ data, results: data.length });
+    }),
   };
 }

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { normalizeFixedBundleComponents } from "../../bundle/bundle.components.js";
 import { bundleEvidenceForComponents, BUNDLE_SELECTION_VERSION } from "./assistant.bundle-evidence.js";
-import { validateObject } from "../providers/providerContract.js";
+import { MAX_PROVIDER_REQUEST_BYTES, validateObject } from "../providers/providerContract.js";
 import { reject } from "../shared/assistant.errors.js";
 
 export const BUNDLE_PROMPT_VERSION = "petyard-bundle-drafts-v2-egyptian";
@@ -42,13 +42,15 @@ export function buildBundleGenerationRequest(evidence, config) {
   const request = () => ({ instructions, tools: [], outputSchema: bundlePlanSchema,
     messages: [{ role: "user", content: JSON.stringify({ ...selected, discovery }) }],
     limits: { maxOutputTokens: config.maxOutputTokens, timeoutMs: config.timeoutMs, reasoningEffort: config.reasoningEffort } });
-  if (Buffer.byteLength(JSON.stringify(request())) > config.maxContextBytes) reject("context_too_large", 413);
+  const maximumBytes = Math.min(config.maxContextBytes, MAX_PROVIDER_REQUEST_BYTES);
+  const withinLimit = () => Buffer.byteLength(JSON.stringify(request())) <= maximumBytes;
+  if (!withinLimit()) reject("context_too_large", 413);
   for (const offer of mixed.slice(0, 50)) {
     const bounded = { ...offer, desc_en: offer.desc_en.slice(0, 240), desc_ar: offer.desc_ar.slice(0, 240),
       tags: offer.tags.slice(0, 20).map(tag => tag.slice(0, 80)),
       textTruncated: offer.desc_en.length > 240 || offer.desc_ar.length > 240 || offer.tags.length > 20 || offer.tags.some(tag => tag.length > 80) };
     selected.offers.push(bounded); discovery.includedOffers = selected.offers.length;
-    if (Buffer.byteLength(JSON.stringify(request())) > config.maxContextBytes) { selected.offers.pop(); discovery.includedOffers--; }
+    if (!withinLimit()) { selected.offers.pop(); discovery.includedOffers--; }
   }
   return { request: request(), evidence: selected, discovery };
 }

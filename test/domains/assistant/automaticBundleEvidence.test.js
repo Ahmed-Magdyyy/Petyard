@@ -103,6 +103,12 @@ test("bounded model context records partial coverage and fits the existing adapt
   const small = buildBundleGenerationRequest(evidence, { ...config, maxContextBytes: Buffer.byteLength(JSON.stringify(context.request)) - 1 });
   assert.ok(small.discovery.includedOffers < 2); assert.equal(small.discovery.eligibleOffers, 2);
   assert.throws(() => buildBundleGenerationRequest(evidence, { ...config, maxContextBytes: 1 }), { code: "context_too_large" });
+  const crowded = { ...evidence, offers: Array.from({ length: 50 }, (_, index) => ({
+    ...evidence.offers[index % 2], key: `offer-${index}`, desc_ar: "ر".repeat(500), tags: Array(20).fill("ت".repeat(80)),
+  })) };
+  const limited = buildBundleGenerationRequest(crowded, { ...config, maxContextBytes: 32768 });
+  assert.ok(limited.discovery.includedOffers > 2 && limited.discovery.includedOffers < crowded.offers.length);
+  assert.doesNotThrow(() => validateRequest(limited.request));
 });
 
 test("plans allow zero to three drafts; names/evidence must be readable and model numbers cannot replace backend facts", () => {

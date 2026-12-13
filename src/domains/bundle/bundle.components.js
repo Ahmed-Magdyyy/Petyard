@@ -26,17 +26,17 @@ export function normalizeFixedBundleComponents(components) {
 }
 
 function quantityHere(component, product, warehouseId) {
-  if (!product || product.isActive !== true || product.type !== component.productType) return 0;
+  if (!product || product.isActive !== true || product.type !== component.productType) return null;
   let source = product;
   if (component.productType === "VARIANT") {
     const variants = (Array.isArray(product.variants) ? product.variants : []).filter(row => String(row?._id).toLowerCase() === component.variantId);
-    if (variants.length !== 1) return 0;
+    if (variants.length !== 1) return null;
     source = variants[0];
   }
   const rows = (Array.isArray(source.warehouseStocks) ? source.warehouseStocks : []).filter(row =>
     String(row?.warehouse).toLowerCase() === warehouseId);
   // Legacy duplicate rows cannot establish a single authoritative stock count.
-  return rows.length === 1 && Number.isSafeInteger(rows[0].quantity) && rows[0].quantity >= 0 ? rows[0].quantity : 0;
+  return rows.length === 1 && Number.isSafeInteger(rows[0].quantity) && rows[0].quantity >= 0 ? rows[0].quantity : null;
 }
 
 // Internal estimate from backend-loaded products. Purchase must revalidate and reserve through the inventory domain.
@@ -53,7 +53,9 @@ export function previewFixedBundle({ components, pricePiastres, warehouseId, pro
     byId.set(productId, product);
   }
   const warehouse = warehouseId.toLowerCase();
-  const availableBundles = normalized.reduce((available, component) => Math.min(available, Math.floor(
-    quantityHere(component, byId.get(component.productId), warehouse) / component.quantity)), Number.MAX_SAFE_INTEGER);
-  return { warehouseId: warehouse, currency: "EGP", pricePiastres, components: normalized, availableBundles };
+  const quantities = normalized.map(component => quantityHere(component, byId.get(component.productId), warehouse));
+  const allComponentsAssigned = quantities.every(quantity => quantity !== null);
+  const availableBundles = normalized.reduce((available, component, index) =>
+    Math.min(available, Math.floor((quantities[index] ?? 0) / component.quantity)), Number.MAX_SAFE_INTEGER);
+  return { warehouseId: warehouse, currency: "EGP", pricePiastres, components: normalized, availableBundles, allComponentsAssigned };
 }

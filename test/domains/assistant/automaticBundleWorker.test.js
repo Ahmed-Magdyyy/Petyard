@@ -14,6 +14,7 @@ import { matchesQuery } from "./fixtures/matchesQuery.js";
 import { testConfig, knownUsage } from "./fixtures/foundationPolicy.js";
 import { costMicroUsd } from "../../../src/domains/assistant/shared/assistant.config.js";
 import { BUNDLE_PROMPT_VERSION } from "../../../src/domains/assistant/bundles/assistant.bundle-plan.js";
+import { AssistantProviderError } from "../../../src/domains/assistant/providers/providerContract.js";
 
 const owner = new mongoose.Types.ObjectId("a00000000000000000000001"), W = "b00000000000000000000001";
 const P = "c00000000000000000000001", Q = "c00000000000000000000002";
@@ -186,6 +187,18 @@ test("before-dispatch adapter failure settles zero usage and unlocks without a p
   await processBundleGeneration(state.run._id, { ...state.options, adapterFactory() { throw Error("Synthetic adapter failure"); } });
   assert.equal(state.calls, 0); assert.equal(state.run.accounting, "settled"); assert.equal(state.run.chargedMicroUsd, 0);
   assert.equal(state.run.status, "failed"); assert.equal(state.account.activeRun, null);
+});
+
+test("a local provider rejection settles zero usage instead of blocking future weeks", async t => {
+  const state = fixture(t);
+  await processBundleGeneration(state.run._id, { ...state.options, adapterFactory: () => ({
+    async generate() { throw new AssistantProviderError("input_limit"); },
+  }) });
+  assert.equal(state.run.status, "failed");
+  assert.equal(state.run.internalCode, "input_limit");
+  assert.equal(state.run.accounting, "settled");
+  assert.equal(state.run.chargedMicroUsd, 0);
+  assert.equal(state.account.activeRun, null);
 });
 
 test("generation disabled after dispatch withholds drafts while recording known usage", async t => {

@@ -44,3 +44,5 @@ export const listPublishedBundles = (cursor, limit) => ManualBundle.find({ origi
   .select(customerFields).sort({ _id: -1 }).limit(limit).maxTimeMS(5000).lean();
 export const findPublishedBundle = id => ManualBundle.findOne({ _id: id, origin: { $in: ["manual", "ai"] }, status: "published" })
   .select(customerFields).maxTimeMS(5000).lean();
+export const findCustomerBundlesByIds = ids => ManualBundle.find({ _id: { $in: ids }, origin: { $in: ["manual", "ai"] }, status: { $in: ["published", "paused"] } })
+  .select(`${customerFields} desc_en desc_ar`).maxTimeMS(5000).lean();
