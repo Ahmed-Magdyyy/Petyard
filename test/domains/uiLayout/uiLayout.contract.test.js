@@ -5,6 +5,7 @@ import {
 } from "../../../src/domains/uiLayout/uiLayout.contract.js";
 import { UI_LAYOUT_CATALOG } from "../../../src/domains/uiLayout/uiLayout.catalog.js";
 import { BUILTIN_SECTION_TYPES } from "../../../src/domains/uiLayout/uiLayout.constants.js";
+import { inspectPublishedBundleReferences } from "../../../src/domains/uiLayout/uiLayout.bundles.js";
 import {
   chooseActiveVersion, matchesTargeting, normalizeTargeting, targetingOverlaps,
 } from "../../../src/domains/uiLayout/uiLayout.targeting.js";
@@ -13,6 +14,29 @@ const SECTION_ID = "b8e793a5-dcde-49a5-b207-e79cc24b6a88";
 const PROMO_ID = "e3a9980d-67b0-4f23-b84b-a8b20e33a8d4";
 const ITEM_ID = "cc708598-3537-414e-bf4d-3fd08a779d0e";
 const ITEM_SECTION_ID = "374c9531-c397-4c14-a25b-2482667072d0";
+
+test("bundle sections enforce their ordered manifest and publication checks", async () => {
+  const ids = Array.from({ length: 20 }, (_, index) => (index + 16).toString(16).padStart(24, "a"));
+  const data = { title: { en: "Picks", ar: "المختارات" }, design: "carousel", bundle_ids: ids };
+  const input = { sections: [{ id: SECTION_ID, section_type: "bundles", data }], navigation: nav() };
+  const result = inspectLayoutContent(input, { publish: true });
+  assert.equal(result.valid, true);
+  assert.deepEqual(publicLayoutContent(result.content).bundle_ids, ids);
+  assert.deepEqual(result.content.sections[0].data.bundle_ids, ids);
+  assert.equal(result.content.sections[0].position, 0);
+  for (const patch of [{ design: "featured" }, { bundle_ids: [] },
+    { bundle_ids: [...ids, "b".repeat(24)] }, { bundle_ids: [ids[0], ids[0].toUpperCase()] }]) {
+    assert.equal(inspectLayoutContent({ ...input, sections: [{ ...input.sections[0], data: { ...data, ...patch } }] }).valid, false);
+  }
+  const chain = { select() { return this; }, session() { return this; }, maxTimeMS() { return this; },
+    async lean() { return ids.slice(1).map((_id) => ({ _id, origin: "manual" })); } };
+  const errors = await inspectPublishedBundleReferences(result.content, { model: { find(filter) {
+    assert.deepEqual(filter, { _id: { $in: ids }, status: "published" });
+    return chain;
+  } } });
+  assert.equal(errors[0].code, "BUNDLE_NOT_PUBLISHED");
+  assert.equal(errors[0].bundle_id, ids[0]);
+});
 
 function nav() {
   return { items: [

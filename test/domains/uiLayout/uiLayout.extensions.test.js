@@ -47,7 +47,7 @@ test("renderer registry requires explicit approval and preserves native release 
   assert.equal(getPlatformRenderers("5.1.9", null).android.banner_carousel, null);
   process.env[name] = "{";
   assert.deepEqual(getPlatformRenderers("5.1.9", "5.1.9").android,
-    { id_only_v1: null, banner_carousel: null, subcategory_actions: null });
+    { id_only_v1: null, banner_carousel: null, subcategory_actions: null, bundles_v1: null });
 });
 
 test("single and 1/2/10-image sources preserve every URL, order, identity and bilingual prop", () => {

@@ -4,6 +4,7 @@ import { usesPlatformTargeting } from "./uiLayout.targeting.js";
 function editableTargeting(targeting) {
   if (!usesPlatformTargeting(targeting)) return targeting;
   const { min_app_version, max_app_version, ...editable } = targeting;
+  if (process.env.UI_BUILDER_LIVE_SLOTS_ENABLED === "true") delete editable.priority;
   return editable;
 }
 
@@ -49,13 +50,13 @@ export function versionData(version) {
     version_number: version.versionNumber,
     schema_version: version.schemaVersion,
     targeting: editableTargeting(version.targeting),
-    ...(usesPlatformTargeting(version.targeting) && { has_inherited_version_limits:
-      Boolean(version.targeting.min_app_version || version.targeting.max_app_version) }),
+    has_inherited_version_limits: Boolean(version.targeting?.min_app_version || version.targeting?.max_app_version),
     ...(version.name && { name: version.name }),
     content: version.content,
     checksum: version.checksum,
     source_draft_id: version.sourceDraftId,
     rollback_of_version_id: version.rollbackOfVersionId,
+    schedule_failure_details: null,
     change_note: version.changeNote,
     published_at: iso(version.publishedAt),
     published_by: String(version.publishedBy),

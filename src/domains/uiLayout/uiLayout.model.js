@@ -12,6 +12,7 @@ const layoutSchema = new Schema({
   nextVersionNumber: { type: Number, default: 1, min: 1 },
   publishedEpoch: { type: Number, default: 0, min: 0 },
   scheduleRevision: { type: Number, default: 0, min: 0 },
+  liveSlots: { type: Schema.Types.Mixed, default: undefined },
   createdBy: actor,
   archivedAt: { type: Date, default: null },
 }, { timestamps: true });

@@ -13,9 +13,10 @@ export function uploadUiBuilderImage(req, res, next) {
   });
 }
 
-export function requireUiLayoutReleaseEnabled(_req, _res, next) {
+export function requireUiLayoutReleaseEnabled(req, _res, next) {
   if (process.env.UI_BUILDER_PUBLISH_ENABLED !== "true") {
-    throw new UiLayoutError("UI_LAYOUT_RELEASE_DISABLED", "UI Builder publication is not enabled.", 503);
+    throw new UiLayoutError(req.body?.platforms ? "PLATFORM_RELEASE_UNAVAILABLE" : "UI_LAYOUT_RELEASE_DISABLED",
+      "UI Builder publication is not enabled.", 503);
   }
   next();
 }

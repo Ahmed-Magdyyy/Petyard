@@ -15,6 +15,8 @@ import { inspectProductManifest, canonicalizeProductReferences } from "./uiLayou
 
 export { isPublicHttpsUrl } from "./uiLayout.fields.js";
 
+import { inspectBundleSection, collectBundleIds } from "./uiLayout.bundles.js";
+
 const SECTION_TYPES = new Set([...BUILTIN_SECTION_TYPES, ...CONFIGURABLE_SECTION_TYPES]);
 
 function promo(data, path, errors, publish, localized) {
@@ -119,7 +121,7 @@ function fab(value, errors) {
 
 export function inspectLayoutContent(value, { publish = false } = {}) {
   const errors = [];
-  if (!keys(value, ["sections", "navigation", "floating_action_button", "product_reference_format", "product_ids"], "content", errors,
+  if (!keys(value, ["sections", "navigation", "floating_action_button", "product_reference_format", "product_ids", "bundle_ids"], "content", errors,
     publish ? ["sections", "navigation"] : [])) return { valid: false, errors, content: null };
   const localized = value.product_reference_format === UI_LAYOUT_PRODUCT_REFERENCE_FORMAT;
   if (value.product_reference_format !== undefined && !localized) {
@@ -164,11 +166,13 @@ export function inspectLayoutContent(value, { publish = false } = {}) {
           if (sectionKeys.has(section.key)) add(errors, `${path}.key`, "DUPLICATE_KEY", "Section key must be unique.");
           sectionKeys.add(section.key);
         }
-        string(section.name, `${path}.name`, errors, { max: 120, required: publish && !localized });
-        integer(section.position, `${path}.position`, errors, 0, UI_LAYOUT_MAX_SECTIONS - 1, true);
-        if (positions.has(section.position)) add(errors, `${path}.position`, "DUPLICATE_POSITION", "Position must be unique.");
-        positions.add(section.position);
-        if (publish && localized && section.position !== index) {
+        const bundles = section.section_type === "bundles";
+        string(section.name, `${path}.name`, errors, { max: 120, required: publish && !localized && !bundles });
+        const position = bundles && section.position === undefined ? index : section.position;
+        integer(position, `${path}.position`, errors, 0, UI_LAYOUT_MAX_SECTIONS - 1, true);
+        if (positions.has(position)) add(errors, `${path}.position`, "DUPLICATE_POSITION", "Position must be unique.");
+        positions.add(position);
+        if (publish && localized && position !== index) {
           add(errors, `${path}.position`, "NON_CONTIGUOUS_POSITION", "New-profile sections must be ordered with contiguous positions starting at zero.");
         }
         if (!object(section.data)) add(errors, `${path}.data`, "INVALID_OBJECT", "Must be an object.");
@@ -176,6 +180,7 @@ export function inspectLayoutContent(value, { publish = false } = {}) {
           add(errors, `${path}.data`, "BUILTIN_DATA_UNSUPPORTED", "Built-in section data must be empty.");
         } else if (section.section_type === "admin_promo") promo(section.data, `${path}.data`, errors, publish, localized);
         else if (section.section_type === "dynamic_section") dynamic(section.data, `${path}.data`, errors, publish, localized);
+        else if (bundles) inspectBundleSection(section.data, `${path}.data`, errors);
         else if (section.section_type === "composed_section") {
           if (!localized) add(errors, `${path}.section_type`, "UNSUPPORTED_PRODUCT_REFERENCE_FORMAT", "Custom blocks require id_only_v1.");
           else inspectComposedSection(section.data, `${path}.data`, errors, { publish });
@@ -190,6 +195,12 @@ export function inspectLayoutContent(value, { publish = false } = {}) {
   if (errors.length) return { valid: false, errors, content: null };
   const content = structuredClone(value);
   if (Array.isArray(content.sections)) {
+    content.sections.forEach((section, index) => {
+      if (section.section_type === "bundles") {
+        section.position ??= index;
+        section.data.bundle_ids = section.data.bundle_ids.map((id) => id.toLowerCase());
+      }
+    });
     content.sections.sort((a, b) => a.position - b.position);
     content.sections.forEach((section, position) => { section.position = position; });
   }
@@ -198,6 +209,8 @@ export function inspectLayoutContent(value, { publish = false } = {}) {
     content.navigation.items.forEach((item, order) => { item.order = order; });
   }
   if (localized) canonicalizeProductReferences(content);
+  const bundleIds = collectBundleIds(content);
+  if (bundleIds.length || content.bundle_ids !== undefined) content.bundle_ids = bundleIds;
   return { valid: true, errors: [], content };
 }
 
@@ -213,7 +226,7 @@ export function inspectTargeting(value) {
   }
   const platforms = platformPolicy ? PLATFORM_TARGETING_PLATFORMS : PLATFORMS;
   if (platformPolicy && (value.platforms === undefined || (Array.isArray(value.platforms) && !value.platforms.length))) {
-    add(errors, `${path}.platforms`, "INVALID_TARGET_LIST", "Select at least one platform.");
+    add(errors, `${path}.platforms`, "TARGET_LIST", "Select at least one platform.");
   }
   for (const [field, enumSet, max] of [["platforms", platforms, platforms.size], ["locales", null, 20],
     ["country_codes", null, 250], ["location_ids", null, 100]]) {
@@ -224,7 +237,8 @@ export function inspectTargeting(value) {
         (field === "locales" && !LOCALE.test(item)) ||
         (field === "country_codes" && !COUNTRY.test(item)) ||
         (field === "location_ids" && !UUID.test(item) && !OBJECT_ID.test(item)))) {
-      add(errors, `${path}.${field}`, "INVALID_TARGET_LIST", "Contains invalid or duplicate target values.");
+      add(errors, `${path}.${field}`, platformPolicy && field === "platforms" ? "TARGET_LIST" : "INVALID_TARGET_LIST",
+        "Contains invalid or duplicate target values.");
     }
   }
   for (const field of ["min_app_version", "max_app_version"]) {
@@ -248,6 +262,7 @@ export function publicLayoutContent(content) {
   // The setting is saved with drafts/versions but the current Flutter app cannot apply it.
   return {
     sections: content.sections, navigation: content.navigation,
+    ...(content.bundle_ids?.length ? { bundle_ids: content.bundle_ids } : {}),
     ...(content.product_reference_format === UI_LAYOUT_PRODUCT_REFERENCE_FORMAT ? {
       product_reference_format: content.product_reference_format, product_ids: content.product_ids,
     } : {}),

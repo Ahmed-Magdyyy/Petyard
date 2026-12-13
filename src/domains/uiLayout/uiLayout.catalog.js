@@ -11,6 +11,7 @@ import { isUiLayoutSchedulingConfigured } from "./uiLayout.queue.js";
 import { BLOCK_PROP_SCHEMAS, ID_ONLY_ITEM_SCHEMA, localizedTextSchema, ACTION_SCHEMA } from "./uiLayout.blocks.js";
 import { getIdOnlyMinimumAppVersion, getExtensionsMinimumAppVersion,
   getPlatformRenderers } from "./uiLayout.compatibility.js";
+import { liveSlotsEnabled } from "./uiLayout.liveSlots.js";
 import { PRODUCT_BATCH_MAX_IDS, PRODUCT_BATCH_MAX_REQUEST_BYTES,
   PRODUCT_BATCH_MAX_RESPONSE_BYTES, PRODUCT_BATCH_QUERY_TIMEOUT_MS } from "../product/productBatch.constants.js";
 
@@ -157,10 +158,25 @@ export function getUiLayoutCatalog() {
       client_platform_header: "X-App-Platform",
       client_policy_header: "X-UI-Layout-Targeting",
       compatibility: "backend_managed",
+      live_slots: liveSlotsEnabled(),
       approved_features: Object.fromEntries(Object.entries(renderers).map(([platform, features]) =>
         [platform, Object.fromEntries(Object.entries(features).map(([feature, floor]) => [feature, Boolean(floor)]))])),
     },
-    section_types: [...UI_LAYOUT_CATALOG.section_types, { key: "composed_section", repeatable: true,
+    section_types: [...UI_LAYOUT_CATALOG.section_types, { key: "bundles", repeatable: true,
+      config_schema: {
+        type: "object", additionalProperties: false, required: ["title", "design", "bundle_ids"],
+        properties: {
+          title: { type: "object", additionalProperties: false, minProperties: 1, properties: {
+            en: { type: "string", maxLength: 120 }, ar: { type: "string", maxLength: 120 },
+          } },
+          design: { enum: ["carousel", "featured"] },
+          bundle_ids: { type: "array", minItems: 1, maxItems: 20, uniqueItems: true,
+            items: { type: "string", pattern: "^[a-fA-F0-9]{24}$" } },
+        },
+        if: { properties: { design: { const: "featured" } } },
+        then: { properties: { bundle_ids: { maxItems: 1 } } },
+      },
+    }, { key: "composed_section", repeatable: true,
       requires_content_profile: "id_only_v1", config_schema: UI_LAYOUT_CATALOG.content_profiles[0].composed_section }],
     content_profiles: UI_LAYOUT_CATALOG.content_profiles.map((profile) => ({ ...profile,
       section_types: UI_LAYOUT_CATALOG.section_types.filter((section) => ["admin_promo", "dynamic_section"].includes(section.key))

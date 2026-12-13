@@ -112,7 +112,7 @@ function content() {
 }
 
 function fixture({ getOrSet, getMinimumAppVersion, getExtensionsMinimumVersion, getRenderers, getNativeMinimumVersion,
-  inspectReferences = async () => [] } = {}) {
+  inspectReferences = async () => [], inspectBundleReferences, isLiveSlotsEnabled } = {}) {
   sequence = 0;
   objectSequence = 0;
   const models = {
@@ -123,7 +123,7 @@ function fixture({ getOrSet, getMinimumAppVersion, getExtensionsMinimumVersion, 
   };
   let clock = new Date("2026-09-24T00:00:00Z");
   const service = createUiLayoutService({
-    ...models, inspectReferences, getMinimumAppVersion, getExtensionsMinimumVersion, getRenderers,
+    ...models, inspectReferences, inspectBundleReferences, isLiveSlotsEnabled, getMinimumAppVersion, getExtensionsMinimumVersion, getRenderers,
     getNativeMinimumVersion, uuid, now: () => clock,
     getOrSet: getOrSet ?? (async (_key, _ttl, fetchFresh) => fetchFresh()),
     startSession: async () => ({ withTransaction: async (fn) => fn(), endSession: async () => {} }),
@@ -145,6 +145,79 @@ function releaseInput(draft, extra = {}) {
 }
 
 const publicTarget = (platform, appVersion) => ({ targetingPolicy: "platform_v1", platform, appVersion });
+
+test("slots replace only selected platforms and bundle delivery survives a pause", async () => {
+  let published = false;
+  const bundleId = "a".repeat(24);
+  const { service, models } = fixture({
+    isLiveSlotsEnabled: () => true, getNativeMinimumVersion: () => "5.2.0",
+    getRenderers: () => ({ web: { bundles_v1: true }, android: { bundles_v1: true } }),
+    inspectBundleReferences: async (layout) => layout.bundle_ids?.length && !published
+      ? [{ code: "BUNDLE_NOT_PUBLISHED", bundle_id: bundleId }] : [],
+  });
+  const baselineDraft = await service.createDraft({ name: "Legacy", source: { type: "blank" }, actorId: ACTOR });
+  const saved = await service.saveDraft({ id: baselineDraft.id, revision: 1,
+    body: { name: "Legacy", targeting: baselineDraft.targeting, content: content() }, actorId: ACTOR });
+  const baseline = await service.publish(releaseInput(saved));
+  const initial = (await service.getLiveSlots()).slots;
+  assert.ok(initial.every((slot) => slot.layoutId === saved.id && slot.slotRevision === baseline.version_number));
+  const expectedSlots = Object.fromEntries(initial.map((slot) => [slot.platform, slot.slotRevision]));
+  const bundleContent = content();
+  bundleContent.sections.push({ id: uuid(), section_type: "bundles",
+    data: { title: { en: "Picks" }, design: "featured", bundle_ids: [bundleId] } });
+  const platforms = ["android", "web"];
+  const rich = await platformDraft(service, "Bundles", { platforms }, bundleContent);
+  const confirm = Object.fromEntries(platforms.map((p) => [p, expectedSlots[p]]));
+  assert.equal((await service.validateDraft({ id: rich.id })).errors[0].code, "BUNDLE_NOT_PUBLISHED");
+  await assert.rejects(service.publish(releaseInput(rich, { platforms, expectedSlots: confirm })),
+    { code: "UI_LAYOUT_VALIDATION_FAILED" });
+  published = true;
+  const promoted = await service.publish(releaseInput(rich, { platforms, expectedSlots: confirm }));
+  assert.equal(promoted.replaced.length, 2);
+  assert.equal(promoted.slots.find((s) => s.platform === "ios").layoutId, saved.id);
+  const canRead = (platform, version) => ({ ...publicTarget(platform, version), features: ["bundles_v1"] });
+  assert.equal((await service.getPublic(canRead("web"))).version_id, promoted.version_id);
+  assert.equal((await service.getPublic(canRead("android", "5.1.8"))).version_id, baseline.version_id);
+  assert.equal((await service.getPublic(publicTarget("web"))).version_id, baseline.version_id);
+  published = false;
+  assert.deepEqual((await service.getPublic(canRead("android", "5.2.0"))).bundle_ids, [bundleId]);
+
+  const replacement = await platformDraft(service, "Replacement", { platforms });
+  const beforeConflict = models.versionModel.rows.length;
+  await assert.rejects(service.publish(releaseInput(replacement, { platforms, expectedSlots: confirm })), { code: "UI_LIVE_SLOT_CONFLICT" });
+  assert.equal(models.versionModel.rows.length, beforeConflict);
+  const first = await service.publish(releaseInput(replacement, { platforms: ["android"],
+    expectedSlots: { android: promoted.slots.find((s) => s.platform === "android").slotRevision } }));
+  assert.equal((await service.getDraft(rich.id)).status, "published");
+  const other = await platformDraft(service, "Web replacement", { platforms: ["web"] });
+  await service.publish(releaseInput(other, { platforms: ["web"],
+    expectedSlots: { web: first.slots.find((s) => s.platform === "web").slotRevision } }));
+  assert.equal((await service.getDraft(rich.id)).status, "draft");
+});
+
+test("scheduled slot releases are rechecked and rollback fills the recorded platforms", async () => {
+  const { service, models, setTime } = fixture({ isLiveSlotsEnabled: () => true });
+  const web = await platformDraft(service, "Web baseline", { platforms: ["web"] });
+  const initial = await service.publish(releaseInput(web, { platforms: ["web"], expectedSlots: { web: 0 } }));
+  const slotRevision = initial.slots.find((slot) => slot.platform === "web").slotRevision;
+  const scheduled = await platformDraft(service, "Scheduled", { platforms: ["web"] });
+  await service.schedule(releaseInput(scheduled, {
+    scheduledFor: "2026-09-24T00:10:00Z", platforms: ["web"], expectedSlots: { web: slotRevision },
+  }));
+  const replacement = await platformDraft(service, "New web", { platforms: ["web"] });
+  const live = await service.publish(releaseInput(replacement, { platforms: ["web"], expectedSlots: { web: slotRevision } }));
+  setTime("2026-09-24T00:11:00Z");
+  const [due] = await service.dueSchedules();
+  await assert.rejects(service.publishScheduledDraft(due), { code: "UI_LIVE_SLOT_CONFLICT" });
+  assert.equal(models.versionModel.rows.length, 2);
+  assert.equal((await service.getPublic(publicTarget("web"))).version_id, live.version_id);
+  const rollback = await service.rollback({ versionId: initial.version_id, changeNote: "Restore web",
+    idempotencyKey: uuid(), actorId: ACTOR, platforms: ["web"],
+    expectedSlots: { web: live.slots.find((slot) => slot.platform === "web").slotRevision } });
+  assert.equal(rollback.slots.find((slot) => slot.platform === "web").layoutId, web.id);
+  assert.equal(rollback.slots.find((slot) => slot.platform === "ios").layoutId, null);
+  assert.equal((await service.getPublic(publicTarget("web"))).version_id, rollback.version_id);
+});
 
 test("platform policies preserve old delivery and rank one, two, three, then all platforms before priority", async () => {
   const cache = new Map();

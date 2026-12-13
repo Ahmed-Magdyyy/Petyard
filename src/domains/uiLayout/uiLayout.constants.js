@@ -23,7 +23,9 @@ export const BUILTIN_SECTION_TYPES = Object.freeze([
   "banners", "services", "newArrivals", "collections", "shopByUserPet",
   "petProfileBanner", "recommended", "categories", "bestSeller", "brands",
 ]);
-export const CONFIGURABLE_SECTION_TYPES = Object.freeze(["admin_promo", "dynamic_section", "composed_section"]);
+export const UI_LAYOUT_BUNDLES_FEATURE = "bundles_v1";
+export const UI_LAYOUT_MAX_BUNDLE_IDS = 20;
+export const CONFIGURABLE_SECTION_TYPES = Object.freeze(["admin_promo", "dynamic_section", "composed_section", "bundles"]);
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const OBJECT_ID = /^[0-9a-f]{24}$/i;
 export const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;

@@ -80,6 +80,7 @@ app.use(
       "X-Client-Mutation-Id",
       "X-App-Platform",
       "X-UI-Layout-Targeting",
+      "X-UI-Layout-Features",
       "X-App-Version",
       "X-App-Locale",
       "X-Location-Id",

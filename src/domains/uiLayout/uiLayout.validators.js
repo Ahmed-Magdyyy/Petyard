@@ -1,7 +1,8 @@
 import { UiLayoutError } from "./uiLayout.error.js";
 import { decodePageCursor } from "./uiLayout.pagination.js";
+import { readSlotPlatforms } from "./uiLayout.liveSlots.js";
 import { CUSTOMER_HOME_LAYOUT_ID, UUID, OBJECT_ID, SEMVER, LOCALE, COUNTRY,
-  PLATFORMS, PLATFORM_TARGETING_POLICY, PLATFORM_TARGETING_PLATFORMS } from "./uiLayout.constants.js";
+  PLATFORMS, PLATFORM_TARGETING_POLICY, PLATFORM_TARGETING_PLATFORMS, UI_LAYOUT_BUNDLES_FEATURE } from "./uiLayout.constants.js";
 
 function invalid(path, message = "Invalid value.") {
   throw new UiLayoutError("UI_LAYOUT_INVALID_REQUEST", message, 400, [{ path, code: "INVALID_VALUE", message }]);
@@ -133,10 +134,14 @@ export function parsePublicTarget(req) {
     !(UUID.test(locationId) || OBJECT_ID.test(locationId)))) invalid("X-Location-Id");
   const countryCode = req.headers["x-country-code"] ?? null;
   if (countryCode !== null && (typeof countryCode !== "string" || !COUNTRY.test(countryCode))) invalid("X-Country-Code");
+  const advertised = req.headers["x-ui-layout-features"];
+  const features = typeof advertised === "string" && advertised.split(",").some(
+    (feature) => feature.trim() === UI_LAYOUT_BUNDLES_FEATURE) ? [UI_LAYOUT_BUNDLES_FEATURE] : [];
   return {
     platform, appVersion, locale, locationId, countryCode,
     audience: req.user ? "logged_in" : "guest",
     ...(platformPolicy && { targetingPolicy }),
+    ...(features.length && { features }),
   };
 }
 
@@ -186,6 +191,30 @@ export const emptyDraftBodyValidator = requestValidator((req) => {
   return { id: parseDraftId(req) };
 });
 
+export const validateDraftValidator = requestValidator((req) => {
+  const body = req.body ?? {};
+  assertBodyKeys(body, ["platforms"]);
+  return { id: parseDraftId(req), ...(body.platforms !== undefined && { platforms: readSlotPlatforms(body.platforms) }) };
+});
+
+function readSlotRelease(body) {
+  if (body.platforms === undefined && body.expectedSlots === undefined) return {};
+  const platforms = readSlotPlatforms(body.platforms);
+  const supplied = body.expectedSlots;
+  let entries;
+  if (Array.isArray(supplied) && supplied.length === platforms.length &&
+    supplied.every((row) => row && typeof row === "object" && !Array.isArray(row))) {
+    entries = supplied.map((row) => [row.platform, row.slotRevision]);
+  } else if (supplied && typeof supplied === "object" && !Array.isArray(supplied)) {
+    entries = Object.entries(supplied);
+  }
+  if (!entries || entries.length !== platforms.length || new Set(entries.map(([key]) => key)).size !== platforms.length ||
+    entries.some(([key, revision]) => !platforms.includes(key) || !Number.isSafeInteger(revision) || revision < 0)) {
+    invalid("body.expectedSlots", "Provide the current slot revision for each selected platform.");
+  }
+  return { platforms, expectedSlots: Object.fromEntries(entries) };
+}
+
 export const createPreviewValidator = requestValidator((req) => {
   assertBodyKeys(req.body, ["revision", "device_profile", "locale", "platform",
     "location_id", "expires_in_seconds"], ["revision"]);
@@ -197,20 +226,21 @@ export const createPreviewValidator = requestValidator((req) => {
 });
 
 export const publishDraftValidator = requestValidator((req) => {
-  assertBodyKeys(req.body, ["revision", "mode", "scheduled_for", "change_note", "replace_version_id"],
-    ["revision", "mode", "change_note"]);
+  assertBodyKeys(req.body, ["revision", "mode", "scheduled_for", "change_note", "replace_version_id", "platforms", "expectedSlots"],
+    ["revision", "change_note"]);
   return {
     id: parseDraftId(req), revision: requireRevision(req.body.revision),
-    idempotencyKey: parseIdempotencyKey(req), mode: req.body.mode,
+    idempotencyKey: parseIdempotencyKey(req), mode: req.body.mode ?? (req.body.platforms !== undefined ? "now" : undefined),
     scheduledFor: req.body.scheduled_for, changeNote: req.body.change_note,
     ...(req.body.replace_version_id !== undefined && {
       replaceVersionId: requireUuid(req.body.replace_version_id, "body.replace_version_id"),
     }),
+    ...readSlotRelease(req.body),
   };
 });
 
 export const rollbackValidator = requestValidator((req) => {
-  assertBodyKeys(req.body, ["change_note"], ["change_note"]);
+  assertBodyKeys(req.body, ["change_note", "platforms", "expectedSlots"], ["change_note"]);
   return { versionId: parseVersionId(req), changeNote: req.body.change_note,
-    idempotencyKey: parseIdempotencyKey(req) };
+    idempotencyKey: parseIdempotencyKey(req), ...readSlotRelease(req.body) };
 });

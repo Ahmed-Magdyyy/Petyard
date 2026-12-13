@@ -6,16 +6,19 @@ import {
   inspectLayoutContent, inspectTargeting, publicLayoutContent,
 } from "./uiLayout.contract.js";
 import { CUSTOMER_HOME_LAYOUT_ID, UI_LAYOUT_SCHEMA_VERSION, UI_LAYOUT_MAX_BYTES,
-  UI_LAYOUT_PRODUCT_REFERENCE_FORMAT, PLATFORM_TARGETING_POLICY, PLATFORM_TARGETING_PLATFORMS } from "./uiLayout.constants.js";
+  UI_LAYOUT_PRODUCT_REFERENCE_FORMAT, PLATFORM_TARGETING_POLICY, PLATFORM_TARGETING_PLATFORMS,
+  UI_LAYOUT_BUNDLES_FEATURE } from "./uiLayout.constants.js";
 import {
   UiLayoutModel, UiLayoutDraftModel, UiLayoutPublicationModel, UiLayoutActiveModel,
   UiLayoutPreviewModel, UiLayoutAuditModel, UiLayoutOperationModel,
 } from "./uiLayout.model.js";
 import {
   normalizeTargeting, targetingScopeKey, targetingOverlaps,
-  chooseActiveVersion, isGlobalTargeting, usesPlatformTargeting,
+  chooseActiveVersion, isGlobalTargeting, usesPlatformTargeting, matchesTargeting,
 } from "./uiLayout.targeting.js";
 import { inspectLayoutReferences } from "./uiLayout.references.js";
+import { inspectPublishedBundleReferences } from "./uiLayout.bundles.js";
+import { liveSlotsEnabled, slotData, projectSlots, assertSlotRevisions, requireLiveSlots } from "./uiLayout.liveSlots.js";
 import { beforePageFilter, encodePageCursor } from "./uiLayout.pagination.js";
 import { iso, draftData, versionData, publicData } from "./uiLayout.serialization.js";
 import { inspectClientCompatibility, getIdOnlyMinimumAppVersion, getExtensionsMinimumAppVersion,
@@ -81,6 +84,7 @@ export function createUiLayoutService({
   auditModel = UiLayoutAuditModel,
   operationModel = UiLayoutOperationModel,
   inspectReferences = inspectLayoutReferences,
+  inspectBundleReferences = inspectPublishedBundleReferences,
   getOrSet = getOrSetCache,
   startSession = () => mongoose.startSession(),
   now = () => new Date(),
@@ -90,6 +94,7 @@ export function createUiLayoutService({
   getExtensionsMinimumVersion = getExtensionsMinimumAppVersion,
   getRenderers = getPlatformRenderers,
   getNativeMinimumVersion = getNativePlatformMinimumVersion,
+  isLiveSlotsEnabled = liveSlotsEnabled,
 } = {}) {
   let storageReady;
   async function ensureStorageReady() {
@@ -284,7 +289,8 @@ export function createUiLayoutService({
     }
   }
 
-  async function inspectDraft(draft, { session, checkOverlap = true, checkClientCompatibility = true } = {}) {
+  async function inspectDraft(draft, { session, checkOverlap = true, checkClientCompatibility = true,
+    requirePublishedBundles = true } = {}) {
     const errors = [];
     const warnings = [];
     if (draft.schemaVersion !== UI_LAYOUT_SCHEMA_VERSION) {
@@ -302,6 +308,7 @@ export function createUiLayoutService({
         usesPlatformTargeting(draft.targeting) ? getRenderers(minimum, extensionsMinimum) : null));
     }
     errors.push(...await inspectReferences(content, { session }));
+    if (requirePublishedBundles) errors.push(...await inspectBundleReferences(content, { session }));
     if (checkOverlap) {
       const active = await activeModel.find({ layoutId: draft.layoutId }).session(session ?? null);
       const scope = targetingScopeKey(draft.targeting);
@@ -335,6 +342,15 @@ export function createUiLayoutService({
       status: "scheduled", scheduleFailure: null, "scheduledSnapshot.targeting.policy": PLATFORM_TARGETING_POLICY,
     }).select("id name revision scheduledFor scheduledSnapshot.targeting scheduledSnapshot.replaceVersionId")
       .sort({ scheduledFor: 1, id: 1 }).session(session);
+    if (isLiveSlotsEnabled()) {
+      const conflicts = pending.filter((row) => row.id !== draft.id && row.scheduledSnapshot.targeting.platforms
+        .some((platform) => draft.targeting.platforms.includes(platform)))
+        .map((row) => ({ draft_id: row.id, name: row.name, scheduled_for: iso(row.scheduledFor),
+          platforms: row.scheduledSnapshot.targeting.platforms }));
+      return conflicts.length ? { path: "targeting.platforms", code: "UI_SCHEDULE_TARGET_CONFLICT",
+        message: "Another pending publication targets one of these platforms.", conflicts,
+        allowed_actions: ["review_pending_schedule", "change_targeting"] } : null;
+    }
     const conflicts = pending.filter((row) => row.id !== draft.id &&
       targetingOverlaps(draft.targeting, row.scheduledSnapshot.targeting)).map((row) => ({
       draft_id: row.id, name: row.name, revision: row.revision, scheduled_for: iso(row.scheduledFor),
@@ -347,19 +363,24 @@ export function createUiLayoutService({
       conflicts, allowed_actions: ["review_pending_schedule", "change_targeting"] };
   }
 
-  async function validateDraft({ id, actorId, requestId }) {
+  async function validateDraft({ id, platforms, actorId, requestId }) {
     const draft = await draftModel.findOne({ id, layoutKey: CUSTOMER_HOME_LAYOUT_ID });
     if (!draft) fail("UI_DRAFT_NOT_FOUND", "Draft not found.", 404);
-    const validation = await inspectDraft(draft);
-    if (validation.content && usesPlatformTargeting(draft.targeting)) {
-      const conflict = await pendingScheduleConflict(draft);
+    const slotMode = releaseUsesSlots(draft.targeting, platforms);
+    const candidate = { id: draft.id, layoutId: draft.layoutId, schemaVersion: draft.schemaVersion,
+      content: draft.content, targeting: { ...draft.targeting, ...(platforms && { platforms }) } };
+    const validation = await inspectDraft(candidate, { checkOverlap: !slotMode });
+    if (validation.content && usesPlatformTargeting(candidate.targeting)) {
+      const conflict = await pendingScheduleConflict(candidate);
       if (conflict) validation.warnings.push(conflict);
     }
+    const preview = slotMode ? projectSlots(await readSlots(await layoutModel.findOne({ id: draft.layoutId })),
+      candidate.targeting.platforms, draft.id) : {};
     await audit("draft_validated", { layoutId: draft.layoutId, draftId: id, actorId, requestId,
       details: { revision: draft.revision, valid: validation.valid, errorCodes: validation.errors.map((e) => e.code) } });
     return {
       valid: validation.valid, draft_id: id, revision: draft.revision,
-      errors: validation.errors, warnings: validation.warnings, validated_at: iso(now()),
+      errors: validation.errors, warnings: validation.warnings, validated_at: iso(now()), ...preview,
     };
   }
 
@@ -372,7 +393,7 @@ export function createUiLayoutService({
       draft.content?.product_reference_format === UI_LAYOUT_PRODUCT_REFERENCE_FORMAT ||
       usesUiLayoutExtensions(draft.content);
     const validation = await inspectDraft(draft, {
-      checkClientCompatibility: !preparedProfile, checkOverlap: !preparedProfile,
+      checkClientCompatibility: !preparedProfile, checkOverlap: !preparedProfile, requirePublishedBundles: false,
     });
     if (!validation.valid) fail("UI_LAYOUT_VALIDATION_FAILED", "Draft cannot be previewed.", 422, validation.errors);
     if (!Number.isInteger(expiresInSeconds) || expiresInSeconds < 60 || expiresInSeconds > 3600) {
@@ -437,11 +458,84 @@ export function createUiLayoutService({
     }
   }
 
+  function releaseUsesSlots(targeting, platforms) {
+    if (platforms) {
+      requireLiveSlots(isLiveSlotsEnabled());
+      if (!usesPlatformTargeting(targeting)) {
+        fail("PLATFORM_POLICY_UNAVAILABLE", "Use platform targeting to select live slots.", 422);
+      }
+    }
+    return isLiveSlotsEnabled() && usesPlatformTargeting(targeting);
+  }
+
+  function rendererContext(platformPolicy) {
+    const minimum = getMinimumAppVersion();
+    const extensionsMinimum = getExtensionsMinimumVersion();
+    return { minimum, extensionsMinimum, renderers: platformPolicy ? getRenderers(minimum, extensionsMinimum) : null,
+      nativeMinimum: platformPolicy ? getNativeMinimumVersion() : null };
+  }
+
+  async function loadVersion(id, session) {
+    const query = versionModel.findOne({ id });
+    return session ? query.session(session) : query;
+  }
+
+  async function selectExisting(active, request, context, { session, standardOnly = false } = {}) {
+    let candidates = active;
+    while (candidates.length) {
+      const selected = chooseActiveVersion(candidates, request);
+      if (!selected) return null;
+      const version = await loadVersion(selected.versionId, session);
+      if (!version) fail("UI_LAYOUT_PUBLICATION_MISSING", "Published layout is unavailable.", 503);
+      const legacyCompatible = usesPlatformTargeting(version.targeting) ||
+        !inspectClientCompatibility(version.content, version.targeting, context.minimum, context.extensionsMinimum).length;
+      if (legacyCompatible && (!context.renderers ||
+        supportsPlatformContent(version.content, request, standardOnly ? {} : context.renderers, context.nativeMinimum))) {
+        return version;
+      }
+      candidates = candidates.filter((row) => row.versionId !== selected.versionId);
+    }
+    return null;
+  }
+
+  async function readSlots(layout, session = null) {
+    const slots = layout?.liveSlots ?? {};
+    const platforms = [...PLATFORM_TARGETING_PLATFORMS];
+    const active = layout && platforms.some((platform) => !slots[platform])
+      ? await activeModel.find({ layoutId: layout.id }).session(session) : [];
+    const context = rendererContext(true);
+    const result = [];
+    // Untouched platforms retain their existing resolver until an explicit slot assignment.
+    for (const platform of platforms) {
+      if (slots[platform]) {
+        result.push(slots[platform]);
+        continue;
+      }
+      const version = await selectExisting(active, {
+        targetingPolicy: PLATFORM_TARGETING_POLICY, platform, locale: "en", audience: "guest",
+        appVersion: platform === "ios" || platform === "android" ? context.nativeMinimum ?? context.minimum : null,
+      }, context, { session });
+      result.push({ platform, versionId: version?.id ?? null, layoutId: version?.sourceDraftId ?? version?.id ?? null,
+        name: version ? version.name ?? layout.name : null, publishedAt: version?.publishedAt ?? null,
+        slotRevision: version?.versionNumber ?? 0 });
+    }
+    return result;
+  }
+
+  async function getLiveSlots() {
+    requireLiveSlots(isLiveSlotsEnabled());
+    const layout = await layoutModel.findOne({ key: CUSTOMER_HOME_LAYOUT_ID });
+    return { slots: (await readSlots(layout)).map(slotData) };
+  }
+
   async function publishSnapshot({ layout, name, content, targeting, actorId, changeNote, sourceDraftId = null,
-    rollbackOfVersionId = null, replaceVersionId, idempotencyKey, operationRequestHash, requestId, session }) {
+    rollbackOfVersionId = null, replaceVersionId, expectedSlots, slotMode = false, idempotencyKey,
+    operationRequestHash, requestId, session }) {
     const scopeKey = targetingScopeKey(targeting);
-    const previous = await activeModel.findOne({ layoutId: layout.id, scopeKey }).session(session);
-    if (!rollbackOfVersionId) assertReplacement(targeting, previous, replaceVersionId);
+    const previous = slotMode ? null : await activeModel.findOne({ layoutId: layout.id, scopeKey }).session(session);
+    const slots = slotMode ? await readSlots(layout, session) : [];
+    if (slotMode) assertSlotRevisions(slots, targeting.platforms, expectedSlots, replaceVersionId);
+    else if (!rollbackOfVersionId) assertReplacement(targeting, previous, replaceVersionId);
     const previousVersionId = previous?.versionId ?? null;
     const allocated = await layoutModel.findOneAndUpdate({ id: layout.id },
       { $inc: { nextVersionNumber: 1, publishedEpoch: 1 } }, { new: false, session });
@@ -465,17 +559,47 @@ export function createUiLayoutService({
       ...(usesPlatformTargeting(targeting) && { name }),
       rollbackOfVersionId, changeNote, publishedBy: actorId, publishedAt,
     }, session);
-    await activeModel.updateOne({ layoutId: layout.id, scopeKey },
-      { $set: { versionId, targeting, priority: targeting.priority,
-        ...(usesPlatformTargeting(targeting) && { name }) } },
-      { upsert: true, session });
     const result = {
       version_id: version.id, version_number: version.versionNumber, status: "published",
       published_at: iso(version.publishedAt), checksum: version.checksum,
       superseded_version_id: previousVersionId,
     };
+    if (slotMode) {
+      const editorialId = sourceDraftId ?? rollbackOfVersionId ?? versionId;
+      const { wouldReplace } = projectSlots(slots, targeting.platforms, editorialId);
+      const priorSlots = layout.liveSlots ?? {};
+      const stored = { ...priorSlots };
+      const displacedDrafts = new Map();
+      for (const slot of slots.filter((row) => targeting.platforms.includes(row.platform))) {
+        const previousVersion = slot.versionId ? await loadVersion(slot.versionId, session) : null;
+        const standardFallback = previousVersion && supportsPlatformContent(previousVersion.content, {}, {});
+        if (previousVersion?.sourceDraftId && usesPlatformTargeting(previousVersion.targeting)) {
+          displacedDrafts.set(previousVersion.sourceDraftId, previousVersion.targeting.platforms);
+        }
+        stored[slot.platform] = { platform: slot.platform, layoutId: editorialId, name, publishedAt, versionId,
+          slotRevision: slot.slotRevision + 1, fallbackVersionId: standardFallback
+            ? previousVersion.id : priorSlots[slot.platform]?.fallbackVersionId ?? null };
+      }
+      const nextSlots = slots.map((slot) => stored[slot.platform] ?? slot);
+      for (const replaced of new Set(wouldReplace.map((slot) => slot.layoutId))) {
+        if ((Object.values(priorSlots).some((slot) => slot.layoutId === replaced) ||
+          displacedDrafts.get(replaced)?.every((platform) => stored[platform])) &&
+          !nextSlots.some((slot) => slot.layoutId === replaced)) {
+          await draftModel.updateOne({ id: replaced, status: "published" },
+            { $set: { status: "draft", updatedBy: actorId }, $inc: { revision: 1 } }, { session });
+        }
+      }
+      await layoutModel.updateOne({ id: layout.id }, { $set: { liveSlots: stored } }, { session });
+      result.replaced = wouldReplace;
+      result.slots = nextSlots.map(slotData);
+    } else {
+      await activeModel.updateOne({ layoutId: layout.id, scopeKey },
+        { $set: { versionId, targeting, priority: targeting.priority,
+          ...(usesPlatformTargeting(targeting) && { name }) } },
+        { upsert: true, session });
+    }
     if (idempotencyKey) await insert(operationModel, {
-      scope: operationScope(rollbackOfVersionId ? "rollback" : "publish", sourceDraftId ?? rollbackOfVersionId),
+      scope: operationScope(rollbackOfVersionId ? "rollback" : "publish", rollbackOfVersionId ?? sourceDraftId),
       key: idempotencyKey, requestHash: operationRequestHash, response: result,
     }, session);
     await audit(rollbackOfVersionId ? "rollback_published" : "draft_published",
@@ -484,11 +608,13 @@ export function createUiLayoutService({
     return result;
   }
 
-  async function publish({ id, revision, changeNote, replaceVersionId, idempotencyKey, actorId, requestId, scheduled = false }) {
+  async function publish({ id, revision, changeNote, replaceVersionId, platforms, expectedSlots,
+    idempotencyKey, actorId, requestId, scheduled = false }) {
     await ensureStorageReady();
     if (!validChangeNote(changeNote)) fail("UI_PUBLISH_CHANGE_NOTE_REQUIRED", "A change note is required.", 400);
     const scope = operationScope("publish", id);
-    const operationRequestHash = checksum({ revision, changeNote, scheduled, ...(replaceVersionId && { replaceVersionId }) });
+    const operationRequestHash = checksum({ revision, changeNote, scheduled, ...(replaceVersionId && { replaceVersionId }),
+      ...(platforms && { platforms, expectedSlots }) });
     const operation = { scope, key: idempotencyKey, requestHash: operationRequestHash };
     const prior = await operationResponse(operation);
     if (prior) return prior;
@@ -506,12 +632,23 @@ export function createUiLayoutService({
           targeting: draft.targeting, content: draft.content,
         };
         if (!snapshot) fail("UI_SCHEDULE_INVALID_STATE", "Scheduled snapshot is missing.", 409);
-        const candidate = { ...draft.toObject(), ...snapshot };
-        const validation = await inspectDraft(candidate, { session });
+        if (snapshot.usesLiveSlots) requireLiveSlots(isLiveSlotsEnabled());
+        const slotMode = releaseUsesSlots(snapshot.targeting, platforms);
+        if (slotMode && !scheduled && !expectedSlots) {
+          fail("UI_LIVE_SLOT_CONFLICT", "Refresh and confirm the selected live slots before publishing.", 409);
+        }
+        const targeting = normalizeTargeting({ ...snapshot.targeting, ...(platforms && { platforms }) });
+        const candidate = { ...draft.toObject(), ...snapshot, targeting };
+        const validation = await inspectDraft(candidate, { session, checkOverlap: !slotMode });
         if (!validation.valid) fail("UI_LAYOUT_VALIDATION_FAILED", "Layout cannot be published.", 422, validation.errors);
         const layout = await layoutModel.findOne({ id: draft.layoutId }).session(session);
+        if (slotMode && scheduled && !snapshot.usesLiveSlots &&
+          targeting.platforms.some((platform) => layout.liveSlots?.[platform])) {
+          fail("UI_LIVE_SLOT_CONFLICT", "Confirm the live slots before rescheduling this publication.", 409);
+        }
         result = await publishSnapshot({ layout, name: draft.name, content: validation.content,
-          targeting: normalizeTargeting(snapshot.targeting), actorId, changeNote,
+          targeting, actorId, changeNote, slotMode,
+          expectedSlots: scheduled ? snapshot.expectedSlots : expectedSlots,
           replaceVersionId: scheduled ? snapshot.replaceVersionId : replaceVersionId,
           sourceDraftId: id, idempotencyKey, operationRequestHash, requestId, session });
         const update = await draftModel.updateOne(filter,
@@ -531,14 +668,15 @@ export function createUiLayoutService({
     }
   }
 
-  async function schedule({ id, revision, scheduledFor, changeNote, replaceVersionId, idempotencyKey, actorId, requestId }) {
+  async function schedule({ id, revision, scheduledFor, changeNote, replaceVersionId, platforms, expectedSlots,
+    idempotencyKey, actorId, requestId }) {
     await ensureStorageReady();
     if (!validChangeNote(changeNote)) fail("UI_PUBLISH_CHANGE_NOTE_REQUIRED", "A change note is required.", 400);
     const targetTime = parseUtcTimestamp(scheduledFor);
     if (!targetTime) fail("UI_SCHEDULE_INVALID_TIME", "Schedule time must be a valid UTC ISO timestamp.", 400);
     const scope = operationScope("schedule", id);
     const requestHash = checksum({ revision, scheduledFor: iso(targetTime), changeNote,
-      ...(replaceVersionId && { replaceVersionId }) });
+      ...(replaceVersionId && { replaceVersionId }), ...(platforms && { platforms, expectedSlots }) });
     const operation = { scope, key: idempotencyKey, requestHash };
     const prior = await operationResponse(operation);
     if (prior) return prior;
@@ -554,12 +692,21 @@ export function createUiLayoutService({
         const draft = await draftModel.findOne({ id, layoutKey: CUSTOMER_HOME_LAYOUT_ID,
           revision, status: "draft" }).session(session);
         if (!draft) fail("UI_DRAFT_REVISION_CONFLICT", "Draft revision or state changed.", 409);
-        const validation = await inspectDraft(draft, { session });
+        const slotMode = releaseUsesSlots(draft.targeting, platforms);
+        if (slotMode && !expectedSlots) {
+          fail("UI_LIVE_SLOT_CONFLICT", "Refresh and confirm the selected live slots before scheduling.", 409);
+        }
+        const targeting = normalizeTargeting({ ...draft.targeting, ...(platforms && { platforms }) });
+        const candidate = { ...draft.toObject(), targeting };
+        const validation = await inspectDraft(candidate, { session, checkOverlap: !slotMode });
         if (!validation.valid) fail("UI_LAYOUT_VALIDATION_FAILED", "Layout cannot be scheduled.", 422, validation.errors);
-        const snapshot = { targeting: normalizeTargeting(draft.targeting), content: validation.content,
-          changeNote, ...(replaceVersionId && { replaceVersionId }) };
+        const snapshot = { targeting, content: validation.content,
+          changeNote, ...(replaceVersionId && { replaceVersionId }), ...(slotMode && { expectedSlots, usesLiveSlots: true }) };
         const platformPolicy = usesPlatformTargeting(snapshot.targeting);
-        if (platformPolicy || replaceVersionId) {
+        if (slotMode) {
+          const layout = await layoutModel.findOne({ id: draft.layoutId }).session(session);
+          assertSlotRevisions(await readSlots(layout, session), targeting.platforms, expectedSlots, replaceVersionId);
+        } else if (platformPolicy || replaceVersionId) {
           const previous = await activeModel.findOne({ layoutId: draft.layoutId,
             scopeKey: targetingScopeKey(snapshot.targeting) }).session(session);
           assertReplacement(draft.targeting, previous, replaceVersionId);
@@ -568,7 +715,7 @@ export function createUiLayoutService({
           // Concurrent schedules write the same layout so MongoDB retries one against a fresh snapshot.
           const guard = await layoutModel.updateOne({ id: draft.layoutId }, { $inc: { scheduleRevision: 1 } }, { session });
           if (guard.matchedCount !== 1) fail("UI_LAYOUT_NOT_FOUND", "Layout not found.", 404);
-          const conflict = await pendingScheduleConflict(draft, session);
+          const conflict = await pendingScheduleConflict(candidate, session);
           if (conflict) fail(conflict.code, conflict.message, 409, {
             scheduled_for: iso(targetTime), conflicts: conflict.conflicts, allowed_actions: conflict.allowed_actions,
           });
@@ -634,7 +781,11 @@ export function createUiLayoutService({
     if (before) filter.versionNumber = { $lt: before };
     const versions = await versionModel.find(filter).sort({ versionNumber: -1 }).limit(limit);
     const active = await activeModel.find({ layoutId: { $in: versions.map((v) => v.layoutId) } });
-    const activeIds = new Set(active.map((row) => row.versionId));
+    const layout = isLiveSlotsEnabled() ? await layoutModel.findOne({ key: CUSTOMER_HOME_LAYOUT_ID }) : null;
+    const slots = layout?.liveSlots ?? {};
+    const activeIds = new Set(active.filter((row) => !usesPlatformTargeting(row.targeting) ||
+      row.targeting.platforms.some((platform) => !slots[platform])).map((row) => row.versionId));
+    for (const slot of Object.values(slots)) activeIds.add(slot.versionId);
     return { items: versions.map((version) => ({
       ...versionData(version), status: activeIds.has(version.id) ? "published" : "superseded",
     })), next_before: versions.length === limit ? versions.at(-1).versionNumber : null };
@@ -646,11 +797,11 @@ export function createUiLayoutService({
     return versionData(version);
   }
 
-  async function rollback({ versionId, changeNote, idempotencyKey, actorId, requestId }) {
+  async function rollback({ versionId, changeNote, platforms, expectedSlots, idempotencyKey, actorId, requestId }) {
     await ensureStorageReady();
     if (!validChangeNote(changeNote)) fail("UI_ROLLBACK_CHANGE_NOTE_REQUIRED", "A change note is required.", 400);
     const scope = operationScope("rollback", versionId);
-    const operationRequestHash = checksum({ versionId, changeNote });
+    const operationRequestHash = checksum({ versionId, changeNote, ...(platforms && { platforms, expectedSlots }) });
     const operation = { scope, key: idempotencyKey, requestHash: operationRequestHash };
     const prior = await operationResponse(operation);
     if (prior) return prior;
@@ -662,11 +813,13 @@ export function createUiLayoutService({
         if (replay) { result = replay; return; }
         const old = await versionModel.findOne({ id: versionId, layoutKey: CUSTOMER_HOME_LAYOUT_ID }).session(session);
         if (!old) fail("UI_VERSION_NOT_FOUND", "Published version not found.", 404);
-        const validation = await inspectDraft(old, { session });
+        const slotMode = releaseUsesSlots(old.targeting, platforms);
+        const targeting = normalizeTargeting({ ...old.targeting, ...(platforms && { platforms }) });
+        const validation = await inspectDraft({ ...old.toObject(), targeting }, { session, checkOverlap: !slotMode });
         if (!validation.valid) fail("UI_LAYOUT_VALIDATION_FAILED", "Historical version is no longer publishable.", 422, validation.errors);
         const layout = await layoutModel.findOne({ id: old.layoutId }).session(session);
-        result = await publishSnapshot({ layout, name: old.name, content: validation.content,
-          targeting: normalizeTargeting(old.targeting), actorId, changeNote,
+        result = await publishSnapshot({ layout, name: old.name ?? layout.name, content: validation.content,
+          targeting, actorId, changeNote, slotMode, expectedSlots, sourceDraftId: slotMode ? old.sourceDraftId : null,
           rollbackOfVersionId: versionId, idempotencyKey, operationRequestHash, requestId, session });
       });
       return result;
@@ -684,35 +837,33 @@ export function createUiLayoutService({
   async function getPublic(request = {}) {
     const layout = await layoutModel.findOne({ key: CUSTOMER_HOME_LAYOUT_ID });
     if (!layout) fail("UI_LAYOUT_NOT_PUBLISHED", "No published layout is available.", 404);
-    const minimum = getMinimumAppVersion();
-    const extensionsMinimum = getExtensionsMinimumVersion();
     const platformPolicy = request.targetingPolicy === PLATFORM_TARGETING_POLICY;
-    const renderers = platformPolicy ? getRenderers(minimum, extensionsMinimum) : null;
-    const nativeMinimum = platformPolicy ? getNativeMinimumVersion() : null;
+    const context = rendererContext(platformPolicy);
+    const { minimum, extensionsMinimum, renderers, nativeMinimum } = context;
+    const slot = platformPolicy && isLiveSlotsEnabled() ? layout.liveSlots?.[request.platform] : null;
     const targetKey = checksum({
       platform: request.platform ?? null, appVersion: request.appVersion ?? null,
       locale: request.locale ?? null, countryCode: request.countryCode ?? null,
       locationId: request.locationId ?? null, audience: request.audience ?? "guest",
       idOnlyMinimumAppVersion: minimum,
       extensionsMinimumAppVersion: extensionsMinimum,
-      ...(platformPolicy && { targetingPolicy: request.targetingPolicy, renderers, nativeMinimum }),
+      ...(platformPolicy && { targetingPolicy: request.targetingPolicy, renderers, nativeMinimum,
+        bundles: request.features?.includes(UI_LAYOUT_BUNDLES_FEATURE) ?? false, slot: slot?.versionId ?? null }),
     });
     return getOrSet(`ui-layout:${layout.id}:epoch:${layout.publishedEpoch ?? 0}:${targetKey}`,
       300, async () => {
-        const active = await activeModel.find({ layoutId: layout.id });
-        let candidates = active;
-        while (candidates.length) {
-          const selected = chooseActiveVersion(candidates, request);
-          if (!selected) break;
-          const version = await versionModel.findOne({ id: selected.versionId });
+        if (slot) {
+          const version = await loadVersion(slot.versionId);
           if (!version) fail("UI_LAYOUT_PUBLICATION_MISSING", "Published layout is unavailable.", 503);
-          const legacyCompatible = usesPlatformTargeting(version.targeting) ||
-            !inspectClientCompatibility(version.content, version.targeting, minimum, extensionsMinimum).length;
-          if (legacyCompatible && (!platformPolicy || supportsPlatformContent(version.content, request, renderers, nativeMinimum))) {
+          if (matchesTargeting(version.targeting, request) && supportsPlatformContent(version.content, request, renderers, nativeMinimum)) {
             return publicData(version);
           }
-          candidates = candidates.filter((row) => row.versionId !== selected.versionId);
+          const fallback = slot.fallbackVersionId ? await loadVersion(slot.fallbackVersionId) : null;
+          if (fallback && matchesTargeting(fallback.targeting, request)) return publicData(fallback);
         }
+        const active = await activeModel.find({ layoutId: layout.id });
+        const version = await selectExisting(active, request, context, { standardOnly: Boolean(slot) });
+        if (version) return publicData(version);
         fail("UI_LAYOUT_NOT_PUBLISHED", "No compatible published layout is available.", 404);
       });
   }
@@ -734,7 +885,7 @@ export function createUiLayoutService({
   return {
     createDraft, listDrafts, getDraft, saveDraft, archiveDraft, validateDraft,
     createPreview, getPreview, revokePreview, publish, schedule, cancelSchedule,
-    dueSchedules, publishScheduledDraft, history, getVersion, rollback, getPublic, listAudit,
+    dueSchedules, publishScheduledDraft, history, getVersion, rollback, getPublic, getLiveSlots, listAudit,
   };
 }
 

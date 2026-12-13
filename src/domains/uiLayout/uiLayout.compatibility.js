@@ -1,4 +1,5 @@
-import { SEMVER, UI_LAYOUT_PRODUCT_REFERENCE_FORMAT, PLATFORM_TARGETING_PLATFORMS } from "./uiLayout.constants.js";
+import { SEMVER, UI_LAYOUT_PRODUCT_REFERENCE_FORMAT, PLATFORM_TARGETING_PLATFORMS,
+  UI_LAYOUT_BUNDLES_FEATURE } from "./uiLayout.constants.js";
 import { compareVersions, isWebPlatform, usesPlatformTargeting } from "./uiLayout.targeting.js";
 import { collectLayoutReferences } from "./uiLayout.productReferences.js";
 
@@ -18,7 +19,7 @@ export function getNativePlatformMinimumVersion() {
 }
 
 export function usesUiLayoutExtensions(content) {
-  return requiredFeatures(content).some((feature) => feature !== "id_only_v1");
+  return requiredFeatures(content).some((feature) => feature === "banner_carousel" || feature === "subcategory_actions");
 }
 
 function requiredFeatures(content) {
@@ -27,6 +28,7 @@ function requiredFeatures(content) {
   if (content?.product_reference_format === UI_LAYOUT_PRODUCT_REFERENCE_FORMAT) features.push("id_only_v1");
   if (references.some((entry) => entry.path.includes(".image_urls["))) features.push("banner_carousel");
   if (references.some((entry) => entry.type === "subcategory")) features.push("subcategory_actions");
+  if (content?.sections?.some((section) => section.section_type === "bundles")) features.push(UI_LAYOUT_BUNDLES_FEATURE);
   return features;
 }
 
@@ -40,6 +42,7 @@ export function getPlatformRenderers(minimum = getIdOnlyMinimumAppVersion(),
   }
   const gates = {
     id_only_v1: minimum, banner_carousel: extensionsMinimum, subcategory_actions: extensionsMinimum,
+    [UI_LAYOUT_BUNDLES_FEATURE]: minimum,
   };
   return Object.fromEntries([...PLATFORM_TARGETING_PLATFORMS].map((platform) => [
     platform, Object.fromEntries(Object.entries(gates).map(([feature, gate]) => {
@@ -54,12 +57,17 @@ export function getPlatformRenderers(minimum = getIdOnlyMinimumAppVersion(),
 
 export function inspectPublicationCompatibility(content, targeting, minimum, extensionsMinimum, renderers) {
   if (!usesPlatformTargeting(targeting)) {
+    if (requiredFeatures(content).includes(UI_LAYOUT_BUNDLES_FEATURE)) {
+      return [{ path: "targeting.policy", code: "PLATFORM_POLICY_UNAVAILABLE",
+        message: "Use platform targeting to publish bundles." }];
+    }
     return inspectClientCompatibility(content, targeting, minimum, extensionsMinimum);
   }
   return requiredFeatures(content).flatMap((feature) => targeting.platforms
     .filter((platform) => !renderers[platform]?.[feature])
     .map((platform) => ({
       path: "targeting.platforms", code: "PLATFORM_FEATURE_UNSUPPORTED", platform, feature,
+      details: { platform, feature },
       message: "This feature is not approved on the selected platform.",
       allowed_actions: ["change_platforms", "change_content", "request_renderer_approval"],
     })));
@@ -69,6 +77,7 @@ export function supportsPlatformContent(content, request, renderers, nativeMinim
   return requiredFeatures(content).every((feature) => {
     const approval = renderers[request.platform]?.[feature];
     if (!approval) return false;
+    if (feature === UI_LAYOUT_BUNDLES_FEATURE && !request.features?.includes(feature)) return false;
     if (isWebPlatform(request.platform)) return true;
     const featureMinimum = approval === true ? nativeMinimum : approval;
     return request.appVersion && featureMinimum &&
