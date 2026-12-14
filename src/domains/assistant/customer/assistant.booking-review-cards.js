@@ -55,11 +55,3 @@ export function buildBookingReviewCard(state, { actionsAllowed = false, captured
   if (Buffer.byteLength(JSON.stringify(card)) > BOOKING_REVIEW_CARD_MAX_BYTES) fail();
   return card;
 }
-export function renderBookingReview(card, language) {
-  const ar = language === "ar";
-  if (card.status === "confirmed") return ar ? "إنشاء الحجز متسجّل بالتفاصيل دي. دي بيانات وقت الإنشاء؛ حدّث حالة الحجز عشان تعرف حالته دلوقتي." : "Booking creation is recorded with these details. This is the creation snapshot; refresh the booking status to see its current state.";
-  if (card.status === "removed") return ar ? "تفاصيل المراجعة اللي ما اتأكدتش اتمسحت. لو لسه محتاج الحجز، ابدأ مراجعة جديدة." : "The unused review details were removed. Start a new review if you still want to book.";
-  if (card.status === "unavailable") return ar ? "مش قادر أعرض تفاصيل مراجعة الحجز دلوقتي. راجع حالة نفس المراجعة قبل ما تبدأ حجز جديد." : "I can't show this booking review right now. Check the same review before starting another booking.";
-  if (card.status === "expired") return ar ? "المراجعة دي انتهت صلاحيتها ومفيش ميعاد اتحجز منها حسب السجل المتاح. لازم تراجع اختيار جديد قبل التأكيد." : "This review expired and the available record has no committed booking from it. Review a new selection before confirming.";
-  return ar ? "راجع الخدمة والفرع والميعاد والحيوان والسعر قبل ما تضغط تأكيد بنفسك. لسه مفيش ميعاد اتحجز من المراجعة دي حسب السجل المتاح." : "Review the service, branch, time, pet and price before tapping Confirm yourself. The available record has no committed booking from this review yet.";
-}

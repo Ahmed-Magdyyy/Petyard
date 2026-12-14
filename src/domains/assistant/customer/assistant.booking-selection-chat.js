@@ -45,14 +45,3 @@ export function selectionCard(raw, catalog, subjectId) {
         booking: { ...result.previewSelection, ...(petId ? { petId } : {}) } } : null };
   } catch { return null; }
 }
-
-export function renderBookingSelection(card, language) {
-  const ar = language === "ar";
-  if (card.status === "choice_unavailable") return ar ? "اختيار من الخدمة أو الفرع مبقاش موجود في الكتالوج. راجع الاختيارات المتاحة؛ لسه مفيش حجز اتعمل." : "A selected service, option or branch is no longer in the catalog. Review the available choices; no booking has been made.";
-  if (card.status === "selection_complete") return ar ? "جمّعت اختيارات الحجز. افتح المراجعة عشان تتأكد من الحيوان وبياناتك وتوافر الميعاد والسعر قبل ما تأكد بنفسك. لسه مفيش ميعاد اتحجز." : "I've collected your booking choices. Open the review to check the pet, your details, availability and price before confirming yourself. No appointment is reserved.";
-  const fields = [...new Set(card.missing.map(field => field.startsWith("services[") ? "option" : field))];
-  const labels = ar ? { services: "الخدمة", option: "نوع الخدمة بالتحديد", locationId: "الفرع", date: "التاريخ", hour24: "الساعة مع تحديد صباحًا أو مساءً" }
-    : { services: "service", option: "service option", locationId: "branch", date: "date", hour24: "hour with AM or PM" };
-  return ar ? `عشان نكمّل الاختيارات، محتاج: ${fields.map(field => labels[field]).join("، ")}. لسه مفيش حجز اتعمل.`
-    : `To complete your choices, I need: ${fields.map(field => labels[field]).join(", ")}. No booking has been made.`;
-}

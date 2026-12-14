@@ -12,7 +12,7 @@ test("uploads only verified raster images through the existing media path", asyn
     background: "#ffffff" } }).png().toBuffer();
   let uploadCalls = 0;
   const result = await createUiBuilderAsset({
-    file: { buffer, mimetype: "image/png", size: buffer.length }, usage: "promo",
+    file: { buffer, mimetype: "image/png", size: buffer.length }, usage: "bundle",
     actorId: ACTOR, uuid: () => ASSET_ID,
     upload: async (_file, options) => {
       uploadCalls += 1;
@@ -23,7 +23,7 @@ test("uploads only verified raster images through the existing media path", asyn
   });
   assert.equal(uploadCalls, 1);
   assert.deepEqual(result, {
-    id: ASSET_ID, status: "ready", usage: "promo",
+    id: ASSET_ID, status: "ready", usage: "bundle",
     url: "https://cdn.petyardstores.com/test.webp", width: 4, height: 3,
     byte_size: buffer.length, created_at: "2026-09-24T00:00:00.000Z",
   });

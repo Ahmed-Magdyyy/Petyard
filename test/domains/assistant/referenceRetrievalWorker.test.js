@@ -22,7 +22,6 @@ import { customerChatFixture } from "./fixtures/customerChat.js";
 import { knownUsage, structuredReply } from "./fixtures/foundationPolicy.js";
 import { reconcileRun } from "../../../src/domains/assistant/customer/assistant.service.js";
 import { matchesQuery } from "./fixtures/matchesQuery.js";
-import { meaningClarificationReply } from "../../../src/domains/assistant/customer/assistant.reference-query.js";
 
 const rejectedMeaning = JSON.parse(readFileSync(new URL("./fixtures/referenceMeaningFailure.json", import.meta.url), "utf8"));
 
@@ -226,7 +225,7 @@ function connectedFixture(t) {
       s.modelCalls++; s.request = request;
       if (request.outputSchema.properties.answer) {
         s.afterPreparationDispatch?.();
-        return { ...s.outcome(), structured: { answer: structuredReply({ reply: s.clarification ?? "", replyLanguage: s.replyLanguage ?? "en" }),
+        return { ...s.outcome(), structured: { answer: structuredReply({ reply: s.clarification ?? "", replyLanguage: s.replyLanguage ?? "en", outcomeReplies: { clarify: s.replyLanguage === "ar" ? "تقصد فرشة النوم ولا فرشاة الشعر؟" : "Which item do you mean?" } }),
           referenceAction: s.referenceAction ?? (s.queryPreparation?.status === "unclear" ? "clarify" : "prepare") } };
       }
       if (request.outputSchema.properties.status) {
@@ -295,7 +294,7 @@ test("ambiguous Arabizi asks in Arabic without embeddings, actions or private DT
   s.clarification = "تقصد فرشة النوم ولا فرشاة الشعر؟"; s.replyLanguage = "ar";
   assert.equal((await s.process()).status, "completed");
   assert.equal(s.run.publicCode, "meaning_clarification_required");
-  assert.equal(s.messages[0].text, meaningClarificationReply("ar")); assert.equal(s.run.attempts.length, 1);
+  assert.equal(s.messages[0].text, "تقصد فرشة النوم ولا فرشاة الشعر؟"); assert.equal(s.run.attempts.length, 1);
   assert.equal(s.modelCalls, 1); assert.equal(s.embeddingCalls, 0); assert.equal(s.searches, 0); assert.equal(s.receipts.length, 0);
   assert.doesNotMatch(JSON.stringify({ run: runDto(s.run), message: messageDto(s.messages[0]) }), /referenceQuery|referencePreparation/);
 });
@@ -315,7 +314,7 @@ test("a short clarification reply retains same-pet wording and searches only the
   s.normalizedQuery = "فرشة نوم الكلب"; s.queryPreparation = { status: "ready", query: s.normalizedQuery }; s.clarification = undefined;
   s.afterPreparationDispatch = () => {
     const content = JSON.stringify(s.request.messages);
-    assert.match(content, /farshet el kalb/); assert.ok(content.includes(meaningClarificationReply("ar"))); assert.doesNotMatch(content, /Other pet/);
+    assert.match(content, /farshet el kalb/); assert.ok(content.includes("تقصد فرشة النوم ولا فرشاة الشعر؟")); assert.doesNotMatch(content, /Other pet/);
     assert.equal(s.request.messages.at(-1).content, "el nom");
   };
   assert.equal((await s.process()).status, "completed");
@@ -347,7 +346,7 @@ test("forgotten context or expired preparation cannot start reference search aft
 
 test("urgent input preserves the immediate safety answer without reference work or another call", async t => {
   const s = connectedFixture(t); s.queryPreparation = { status: "none", query: null };
-  const outcome = s.outcome; s.outcome = () => ({ ...outcome(), structured: structuredReply({ scope: "urgent", reply: "" }) });
+  const outcome = s.outcome; s.outcome = () => ({ ...outcome(), structured: structuredReply({ scope: "urgent", reply: "Get immediate veterinary attention now." }) });
   // The preparation schema still carries the normal answer, including its urgent scope.
   s.afterPreparationDispatch = () => {};
   const generate = () => ({ async generate() {
@@ -429,9 +428,9 @@ test("normalization ambiguity ends in clarification without embedding, actions o
   s.queryPreparation = { status: "unclear", query: null };
   s.run.input = s.source.text = "farshet el kalb";
   const clarification = "تقصد فرشة النوم ولا فرشاة الشعر؟", original = s.outcome;
-  s.afterDispatch = () => { s.outcome = () => ({ ...original(), structured: structuredReply({ reply: clarification, replyLanguage: "ar" }) }); };
+  s.afterDispatch = () => { s.outcome = () => ({ ...original(), structured: structuredReply({ reply: clarification, replyLanguage: "ar", outcomeReplies: { clarify: clarification } }) }); };
   assert.equal((await s.process()).status, "completed");
-  assert.equal(s.run.publicCode, "meaning_clarification_required"); assert.equal(s.messages[0].text, meaningClarificationReply("ar"));
+  assert.equal(s.run.publicCode, "meaning_clarification_required"); assert.equal(s.messages[0].text, "تقصد فرشة النوم ولا فرشاة الشعر؟");
   assert.equal(s.modelCalls, 3); assert.equal(s.embeddingCalls, 0); assert.equal(s.receipts.length, 0);
   assert.deepEqual(s.normalizationRequest.outputSchema.required, ["status", "query"]);
   assert.doesNotMatch(s.normalizationRequest.instructions, /productSearch|checkoutSummary|bookingOptions|memoryKey/);
@@ -518,12 +517,11 @@ test("recorded advice after an unclear meaning becomes a safe question on both c
     s.queryPreparation = { status: "unclear", query: null }; s.replyLanguage = "ar";
     s.referenceAction = stage === "routing" ? "clarify" : "prepare";
     s.clarification = rejectedMeaning.ambiguity.answer.reply;
-    s.afterDispatch = () => { s.outcome = () => ({ ...original(), structured: {
-      ...rejectedMeaning.ambiguity.answer, resolvedSubjectId: s.run.subjectId,
-    } }); };
+    s.afterDispatch = () => { s.outcome = () => ({ ...original(), structured: structuredReply({ ...rejectedMeaning.ambiguity.answer, resolvedSubjectId: s.run.subjectId, replyLanguage: "ar",
+      outcomeReplies: { clarify: "تقصد فرشة النوم ولا فرشاة الشعر؟" } }) }); };
     assert.equal((await s.process()).status, "completed");
     assert.equal(s.run.publicCode, "meaning_clarification_required");
-    assert.equal(s.messages[0].text, "ممكن توضح قصدك أكتر عشان ما أفهمش سؤالك غلط؟");
+    assert.equal(s.messages[0].text, "تقصد فرشة النوم ولا فرشاة الشعر؟");
     assert.notEqual(s.messages[0].text, rejectedMeaning.ambiguity.answer.reply);
     assert.equal(s.modelCalls, stage === "routing" ? 1 : 3); assert.equal(s.embeddingCalls, 0);
     assert.ok(s.run.attempts.every(attempt => attempt.accounting === "settled")); assert.equal(s.messages.length, 1);
@@ -534,7 +532,7 @@ test("a question mark cannot let guessed advice through a known-unclear response
   const s = connectedFixture(t); s.queryPreparation = { status: "unclear", query: null };
   s.clarification = "Do you mean bedding? Wash it now with the following steps.";
   assert.equal((await s.process()).status, "completed");
-  assert.equal(s.messages[0].text, "Could you clarify what you mean so I do not misunderstand your question?");
+  assert.equal(s.messages[0].text, "Which item do you mean?");
   assert.doesNotMatch(s.messages[0].text, /Wash|bedding/); assert.equal(s.embeddingCalls, 0);
 });
 
@@ -542,13 +540,13 @@ test("an unclear-query safeguard preserves urgent priority and blocks guessed cl
   for (const scope of ["urgent", "health"]) await t.test(scope, async t => {
     const s = connectedFixture(t), original = s.outcome;
     s.referenceAction = "prepare"; s.queryPreparation = { status: "unclear", query: null }; s.replyLanguage = "ar";
-    s.afterDispatch = () => { s.outcome = () => ({ ...original(), structured: structuredReply({ scope, reply: "GUESS", replyLanguage: "ar" }) }); };
+    s.afterDispatch = () => { s.outcome = () => ({ ...original(), structured: structuredReply({ scope, reply: scope === "urgent" ? "كلم أقرب طوارئ بيطرية دلوقتي." : "GUESS", replyLanguage: "ar", outcomeReplies: { clarify: "تقصد فرشة النوم ولا فرشاة الشعر؟" } }) }); };
     assert.equal((await s.process()).status, "completed");
     if (scope === "urgent") {
       assert.equal(s.run.publicCode, null); assert.match(s.messages[0].text, /طوارئ بيطرية/);
     } else {
       assert.equal(s.run.publicCode, "meaning_clarification_required");
-      assert.equal(s.messages[0].text, meaningClarificationReply("ar"));
+      assert.equal(s.messages[0].text, "تقصد فرشة النوم ولا فرشاة الشعر؟");
     }
     assert.doesNotMatch(s.messages[0].text, /GUESS/);
     assert.equal(s.embeddingCalls, 0); assert.equal(s.modelCalls, 3);

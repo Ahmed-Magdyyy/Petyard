@@ -66,8 +66,8 @@ function fixture(t, products = [product()]) {
     for (const method of ["create", "updateOne", "updateMany", "deleteMany"]) t.mock.method(model, method, () => assert.fail("Product lookup must not mutate database records"));
   }
   t.mock.method(FavoriteModel, "findOne", () => assert.fail("Product lookup must not read user favorites"));
-  state.read = (overrides = {}, config = testConfig({ catalogClassification: policy() })) => readAssistantCatalog({
-    query: "cat", warehouseId: W, language: "en", subject, warnings: [], ...overrides }, config);
+  state.read = (overrides = {}, config = testConfig({ catalogClassification: policy() }), options) => readAssistantCatalog({
+    query: "cat", warehouseId: W, language: "en", subject, warnings: [], ...overrides }, config, options);
   return state;
 }
 
@@ -290,6 +290,26 @@ test("revised native seed has the expected query results under mocked models wit
 const offer = (changes = {}) => ({ _id: new mongoose.Types.ObjectId(), price: 1200, discountedPrice: null,
   options: [{ name: "Weight", value: "3kg" }], warehouseStocks: [{ warehouse: W, quantity: 1 }], ...changes });
 
+test("closest smaller packages keep the verified price, flavor, exact SKU and local stock", async t => {
+  const options = (size, flavor = "Chicken") => [{ name: "Weight", value: size }, { name: "Flavor", value: flavor }];
+  const near = offer({ price: 900, options: options("2.5kg") });
+  const row = product({ name_en: "Dog dry food", type: "VARIANT", variants: [
+    offer({ price: 1100, options: options("3kg") }),
+    offer({ price: 950, options: options("2.9kg", "Beef") }),
+    offer({ price: 950, options: options("2.8kg"), warehouseStocks: [] }),
+    offer({ price: 950, options: [{ name: "Flavor", value: "Chicken" }] }),
+    near,
+    offer({ price: 750, options: options("2kg") }),
+  ] });
+  const state = fixture(t, [row]);
+  const result = await state.read({ query: "dog dry food", filters: exactFilters({ options: [{ name: "flavor", value: "Chicken" }] }) },
+    undefined, { allowAlternatives: true });
+  assert.equal(result.match, "smaller_package");
+  assert.equal(result.products[0].matchingOffers[0].variantId, String(near._id));
+  assert.equal(result.products[0].matchingOfferCount, 2);
+  assert.equal(result.products[0].price, 900);
+});
+
 test("saved case2 search terms still require weight and price on the same verified offer", async (t) => {
   const split = product({ name_en: "Cat dry food", tags: [], type: "VARIANT", variants: [
     offer({ price: 400, options: [{ name: "weight", value: "1kg" }] }), offer({ price: 1200 }),
@@ -364,16 +384,16 @@ test("constrained food browsing still requires the app's refreshed warehouse", a
   assert.equal(result.products[0].inStock, true); assert.equal(result.effectiveWarehouseId, F);
 });
 
-test("owned preparation uses the actual matcher and never replaces unverified constraints with loose results", async (t) => {
+test("owned preparation labels smaller local alternatives and protects the price and exact variants", async (t) => {
   const state = customerChatFixture(t, "I need cat food at least 3kg under 1000 EGP", { catalogClassification: policy() });
   const catalog = fixture(t, [product({ type: "VARIANT", variants: [offer({ price: 400, options: [{ name: "weight", value: "1kg" }] }), offer()] })]);
   const result = { structured: structuredReply({ reply: "", productSearch: { action: "pet", query: "cat", ...exactFilters(), sourceQuote: state.run.input } }),
     finishReason: "completed", toolCalls: [], serviceTier: "default", usage: knownUsage };
   const prepare = () => prepareProductSearch(state.prepared, result, state.config, { context: { warehouseId: W, language: "en" } });
-  assert.equal((await prepare()).result.status, "empty");
+  assert.equal((await prepare()).result.match, "smaller_package");
   catalog.products[0].variants[1].options = [{ name: "Unreviewed product label", value: "3kg" }];
   catalog.products[0].variants[1].discountedPrice = 950;
-  const unknown = await prepare(); assert.equal(unknown.result.status, "needs_verified_filters"); assert.deepEqual(unknown.result.products, []);
+  const unknown = await prepare(); assert.equal(unknown.result.match, "smaller_package"); assert.equal(unknown.result.products[0].matchingOffers[0].variantId, String(catalog.products[0].variants[0]._id));
   catalog.products[0].variants[1].options = [{ name: "weight", value: "3kg" }];
   const verified = await prepare(); assert.equal(verified.result.products[0].discountedPrice, 950);
   assert.equal(verified.result.products[0].matchingOffers[0].variantId, String(catalog.products[0].variants[1]._id));

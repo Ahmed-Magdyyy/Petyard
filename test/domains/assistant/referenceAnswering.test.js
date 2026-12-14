@@ -27,7 +27,7 @@ test("empty reference evidence keeps general education available without fabrica
 test("current model request carries the agreed combination, attribution and conflict instructions", async t => {
   const s = customerChatFixture(t);
   const request = await buildContext(s.run, s.chat, [s.subject], s.config, {}, new Date(), batchFor(s, [evidence()]));
-  assert.ok(request.instructions.startsWith(instructions)); assert.equal(PROMPT_VERSION, "petyard-focused-reference-catalog-v13");
+  assert.ok(request.instructions.startsWith(instructions)); assert.equal(PROMPT_VERSION, "petyard-focused-reference-catalog-v15");
   assert.equal(s.config.promptVersion, PROMPT_VERSION);
   assert.match(request.instructions, /combine relevant passages with compatible learned knowledge/);
   assert.match(request.instructions, /never invent citations or attribute added learned knowledge to a book/);
@@ -83,7 +83,7 @@ test("a general symptom reply gives guidance without requesting shopping", async
 test("punctuation after a medical reply cannot repeat the advice or change the selected pet", async t => {
   const s = customerChatFixture(t, "!");
   await s.finish(structuredReply({ scope: "health", primaryTopic: "nutrition", replyLanguage: "ar", subjectAction: "clarify",
-    reply: "كررت الإجابة السابقة" }));
+    reply: "أنهي جزء محتاج شرح؟" }));
   assert.equal(s.run.status, "completed");
   assert.equal(s.run.subjectId, s.subject.id);
   assert.match(s.messages[0].text, /أنهي جزء محتاج شرح/);

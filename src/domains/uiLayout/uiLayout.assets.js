@@ -14,7 +14,7 @@ import {
 export async function createUiBuilderAsset({ file, usage, actorId, assetModel = UiLayoutAssetModel,
   upload = uploadImage, remove = deleteImage, uuid = randomUUID }) {
   if (!UI_ASSET_USAGES.includes(usage)) {
-    throw new UiLayoutError("UI_ASSET_INVALID_USAGE", "usage must be promo or dynamic_item.", 400);
+    throw new UiLayoutError("UI_ASSET_INVALID_USAGE", `usage must be one of: ${UI_ASSET_USAGES.join(", ")}.`, 400);
   }
   if (!file || !Buffer.isBuffer(file.buffer) || file.size < 1 || file.size > UI_ASSET_MAX_BYTES) {
     throw new UiLayoutError("UI_ASSET_INVALID_FILE", "An image of at most 5 MB is required.", 400);

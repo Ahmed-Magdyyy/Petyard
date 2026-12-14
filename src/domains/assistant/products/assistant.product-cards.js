@@ -36,7 +36,6 @@ function bundleCard(value) {
   return { id: value.id, slug: null, name: value.name, type: "BUNDLE", image: value.image, price: value.price, discountedPrice: value.discountedPrice,
     inStock: true, hasVariants: false, priceDisplay: "exact", revision: value.revision, warehouseId: value.warehouseId, components };
 }
-
 function productCard(value) {
   if (object(value) && value.type === "BUNDLE") return bundleCard(value);
   if (!object(value) || !id(value.id) || !string(value.slug, 256) || !string(value.name, 2000) || !["SIMPLE", "VARIANT"].includes(value.type) ||
@@ -68,6 +67,8 @@ export function catalogSnapshot(value) {
       typeof value.rerouted !== "boolean" || value.rerouted !== (value.effectiveWarehouseId !== null && value.effectiveWarehouseId !== value.requestedWarehouseId) ||
       !string(value.generatedAt, 40) || !Number.isFinite(Date.parse(value.generatedAt)) || value.dataMode !== "snapshot" || value.currency !== "EGP" || value.suitability !== "not_verified" ||
       !Array.isArray(value.notices) || value.notices.length > 3 || !Array.isArray(value.products) || value.products.length > 3 ||
+      (value.match !== undefined && (value.match !== "smaller_package" || value.status !== "results" ||
+        value.products.some(card => !weight(card?.matchingOffer?.packageWeightGrams)))) ||
       (value.status === "results" ? !value.products.length || !id(value.requestedWarehouseId) || !id(value.effectiveWarehouseId) : value.products.length !== 0)) invalid();
   const notices = value.notices.map((entry) => {
     if (!object(entry) || !["snapshot", "suitability_not_verified", "partial_food_withheld"].includes(entry.code) || !string(entry.text, 500)) invalid();
@@ -75,7 +76,8 @@ export function catalogSnapshot(value) {
   });
   const snapshot = { version: 1, status: value.status, subjectId: value.subjectId, subjectName: value.subjectName,
     requestedWarehouseId: value.requestedWarehouseId, effectiveWarehouseId: value.effectiveWarehouseId, rerouted: value.rerouted,
-    generatedAt: value.generatedAt, dataMode: "snapshot", currency: "EGP", suitability: "not_verified", notices, products: value.products.map(productCard) };
+    generatedAt: value.generatedAt, dataMode: "snapshot", currency: "EGP", suitability: "not_verified",
+    ...(value.match && { match: value.match }), notices, products: value.products.map(productCard) };
   if (new Set(snapshot.products.map((product) => `${product.type === "BUNDLE" ? "bundle" : "product"}:${product.id}`)).size !== snapshot.products.length ||
       snapshot.products.some(product => product.type === "BUNDLE" && product.warehouseId !== snapshot.effectiveWarehouseId) ||
       snapshot.products.some((product, index) => product.inStock && snapshot.products.slice(0, index).some((previous) => !previous.inStock))) invalid();
@@ -88,37 +90,25 @@ export function storedCatalogDto(json) {
   try { return catalogSnapshot(JSON.parse(json)); } catch { return null; }
 }
 
-const replies = {
+const noticesByLanguage = {
   en: {
-    results: "Here are matching products. Open product details to check current price, availability and options.",
-    empty: "No verified matches were found in this search. You can browse the store or change your request.",
-    needs_subject: "Which pet do you mean? You can name or describe it without creating a profile.",
-    needs_location: "Choose your delivery area in the app, then send your request again.",
-    food_review_required: "I can't verify food suitability for this pet. Please consult a veterinarian; ordinary store browsing is still available.",
-    needs_verified_filters: "The available product information does not verify all your requested attributes. I haven't relaxed your requirements.",
-    unavailable: "Product search is unavailable right now. You can use the store directly. No purchase was made.",
     snapshot: "Prices and availability can change. Product details refresh them.", suitability_not_verified: "Matching does not confirm medical or dietary suitability.",
     dietary_review: "These are catalog matches. Ask your veterinarian whether a food is suitable for your pet's condition before changing its diet.",
     partial_food_withheld: "Some foods or unclassified products were withheld because dietary suitability is unverified.",
   },
   ar: {
-    results: "دي اختيارات من بيتيارد. افتح تفاصيل المنتج علشان تتأكد من السعر والتوفر والاختيارات الحالية.",
-    empty: "ملقيتش منتجات مؤكدة مطابقة في البحث ده. ممكن تتصفح المتجر أو تغيّر طلبك.",
-    needs_subject: "تقصد أنهي حيوان؟ ممكن تقول اسمه أو توصفه من غير ما تعمل له ملف.",
-    needs_location: "اختار منطقة التوصيل في التطبيق، وبعدها ابعت طلبك تاني.",
-    food_review_required: "مش قادر أأكد مناسبة الأكل لحيوانك. الأفضل تسأل طبيب بيطري، ولسه ممكن تتصفح المتجر عادي.",
-    needs_verified_filters: "بيانات المنتجات المتاحة مش بتأكد كل الشروط اللي طلبتها. مش هعرض نتيجة على إنها مطابقة من غير تأكيد.",
-    unavailable: "البحث عن المنتجات مش متاح دلوقتي. ممكن تستخدم المتجر مباشرة. ما حصلش أي شراء.",
     snapshot: "السعر والتوفر ممكن يتغيروا. افتح تفاصيل المنتج للتحديث.", suitability_not_verified: "المطابقة مش تأكيد للمناسبة الطبية أو الغذائية.",
     dietary_review: "دي نتائج من كتالوج بيتيارد. راجع الدكتور البيطري في مناسبة الأكل لحالة حيوانك قبل تغيير نظامه الغذائي.",
     partial_food_withheld: "بعض الأكل أو المنتجات غير المصنفة مخفية لأن المناسبة الغذائية مش مؤكدة.",
   },
 };
 
-const localizedReplies = (language) => replies[language === "arabizi" ? "ar" : language] ?? replies.en;
+const localizedReplies = (language) => noticesByLanguage[language === "arabizi" ? "ar" : language] ?? noticesByLanguage.en;
 
 export function buildCatalogSnapshot(outcome, intent, context, subject, language, now = new Date()) {
   if (!object(outcome) || !statuses.includes(outcome.status) || !Array.isArray(outcome.products) || outcome.products.length > 3) invalid();
+  const smaller = outcome.match === "smaller_package";
+  if (smaller && (!intent.constrained || !weight(intent.filters.minimumPackageWeightGrams))) invalid();
   const products = outcome.products.map((product) => {
     const { matchingOfferCount, matchingOffers, ...base } = product;
     const card = productCard(base);
@@ -127,7 +117,8 @@ export function buildCatalogSnapshot(outcome, intent, context, subject, language
       if (!offer || !Array.isArray(offer.attributes) || offer.price !== product.price || offer.discountedPrice !== product.discountedPrice || offer.inStock !== product.inStock ||
           !money(offer.price) || !Number.isSafeInteger(offer.finalPriceMinor) || offer.finalPriceMinor !== Math.round((offer.discountedPrice ?? offer.price) * 100)) invalid();
       const mass = offer.attributes.find((entry) => entry.name === "weight")?.value ?? null;
-      if (intent.filters.minimumPackageWeightGrams !== null && (!weight(mass) || mass < intent.filters.minimumPackageWeightGrams) ||
+      if (intent.filters.minimumPackageWeightGrams !== null && (!weight(mass) ||
+          (smaller ? mass >= intent.filters.minimumPackageWeightGrams : mass < intent.filters.minimumPackageWeightGrams)) ||
           intent.filters.maximumPriceMinor !== null && offer.finalPriceMinor > intent.filters.maximumPriceMinor) invalid();
       const options = intent.filters.options.map((option) => {
         let key = attributeName(option.name);
@@ -144,12 +135,9 @@ export function buildCatalogSnapshot(outcome, intent, context, subject, language
   const localized = localizedReplies(language);
   return catalogSnapshot({ version: 1, status: outcome.status, subjectId: subject?.id ?? null, subjectName: string(subject?.name, 80) ? subject.name : null,
     requestedWarehouseId: context.warehouseId, effectiveWarehouseId: outcome.effectiveWarehouseId ?? null, rerouted: outcome.rerouted ?? false,
-    generatedAt: outcome.generatedAt ?? now.toISOString(), dataMode: "snapshot", currency: "EGP", suitability: "not_verified", products,
+    generatedAt: outcome.generatedAt ?? now.toISOString(), dataMode: "snapshot", currency: "EGP", suitability: "not_verified",
+    ...(smaller && { match: outcome.match }), products,
     notices: (outcome.status === "results" ? ["snapshot", "suitability_not_verified", ...(outcome.withheldCount > 0 ? ["partial_food_withheld"] : [])] : [])
       .map((code) => ({ code, text: code === "suitability_not_verified" && (outcome.requiresDietaryReview || intent.healthContext)
         ? localized.dietary_review : localized[code] })) });
-}
-
-export function renderCatalogResponse(snapshot, language) {
-  return localizedReplies(language)[snapshot.status] ?? invalid();
 }

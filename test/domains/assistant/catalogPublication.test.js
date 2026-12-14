@@ -85,6 +85,25 @@ test("publication saves one bounded allowlisted snapshot and backend text atomic
   assert.equal(await state.complete(result, batch), null); assert.equal(state.messages.length, 1); assert.equal(state.budgetUpdates.length, 2);
 });
 
+test("a name-only reply resolves a waiting pet selection even when the client sends null", async (t) => {
+  for (const duplicate of [false, true]) await t.test(duplicate ? "ambiguous name" : "single owned match", async (t) => {
+    const state = fixture(t);
+    state.pet.name = "روي";
+    if (duplicate) state.pets.push({ ...state.pet, _id: new mongoose.Types.ObjectId(), name: "روى" });
+    state.account.activeRun = null;
+    state.account.save = async () => {};
+    state.chat.activeSubject = null;
+    state.chat.awaitingSubject = true;
+    let stored;
+    t.mock.method(AssistantRun, "create", async ([value]) => { stored = { ...value, _id: new mongoose.Types.ObjectId() }; return [stored]; });
+    await submitMessage(state.account.owner, { text: "روى", subjectId: null }, "name-after-clarification", state.config);
+    assert.equal(stored.subjectId, duplicate ? null : state.subject.id);
+    assert.equal(stored.subjectExplicit, !duplicate);
+    assert.equal(state.chat.awaitingSubject, duplicate);
+    assert.equal(state.messages[0].subjectId, stored.subjectId);
+  });
+});
+
 test("shopping follow-ups receive historical result names without IDs or prices", async t => {
   const s = fixture(t);
   const result = answer();
@@ -246,7 +265,7 @@ test("missing subject and lookup failures retain deterministic Arabic/English st
     await t.test(language, async (t) => {
       const state = fixture(t); state.run.subjectId = null; state.run.subjectFingerprint = null; state.source.subjectId = null;
       state.prepared.run = { ...state.run };
-      const result = answer({ replyLanguage: language });
+      const result = answer({ scope: "health", replyLanguage: language });
       const batch = await state.prepare(result, () => assert.fail("Identity must be resolved first"));
       await state.complete(result, batch);
       assert.equal(messageDto(state.messages[0]).catalog.status, "needs_subject");
@@ -429,6 +448,63 @@ test("a shopping follow-up reuses the owner's earlier weight through preparation
   });
 });
 
+test("a breed and age reply continues the dog's 3 kg food search without a saved pet", async (t) => {
+  const state = fixture(t); queue(state);
+  const previous = { owner: state.run.owner, chat: state.run.chat, role: "user", subjectId: null, sequence: 1,
+    text: "رشحلي dry food 3 كيلو للكلب بتاعي", createdAt: new Date(), expiresAt: new Date(Date.now() + 60000) };
+  Object.assign(state.run, { input: "جولدن و عمره سنتين", subjectId: null, subjectFingerprint: null, userSequence: 2 });
+  Object.assign(state.source, { text: state.run.input, subjectId: null, sequence: 2 });
+  Object.assign(state.chat, { activeSubject: null, awaitingSubject: true, nextSequence: 2 });
+  t.mock.method(AssistantMessage, "find", filter => ({ sort() { return this; }, limit() { return this; }, session() { return this; },
+    async lean() { return matchesQuery(previous, filter) ? [previous] : []; } }));
+  const result = await processAssistantRun(state.run._id, { getConfig: () => state.config,
+    adapterFactory: () => ({ async generate(request) {
+      assert.match(request.instructions, /"awaitingSubject":true/);
+      assert.equal(request.messages.at(-1).content, "جولدن و عمره سنتين");
+      assert.ok(request.messages.some(message => message.content.includes(previous.text)));
+      return answer({ scope: "petyard", reply: "", replyLanguage: "ar", productSearch: search({ action: "pet", query: "دراي فود للكلاب البالغة",
+        minimumPackageWeightGrams: 3000, sourceQuote: previous.text }) });
+    } }), readProducts: async input => {
+      assert.equal(input.subject, null);
+      assert.equal(input.filters.minimumPackageWeightGrams, 3000);
+      return outcome({ status: "empty", products: [] });
+    } });
+  assert.equal(result.status, "completed");
+  assert.equal(state.run.publicCode, null);
+  assert.equal(messageDto(state.messages[0]).catalog.status, "empty");
+});
+
+test("verified smaller alternatives use the model's fallback wording and never present smaller packs as exact", async t => {
+  const state = fixture(t); queue(state);
+  const prior = "رشحلي dry food 3 كيلو أو أكتر للكلب";
+  const followUp = "طب شوفلي حاجة تانية";
+  state.run.input = followUp; state.source.text = followUp;
+  state.run.userSequence = 2; state.source.sequence = 2; state.chat.nextSequence = 2;
+  const previous = { ...state.source, sequence: 1, role: "user", text: prior, createdAt: new Date(),
+    expiresAt: new Date(Date.now() + 60000) };
+  t.mock.method(AssistantMessage, "find", () => ({ sort() { return this; }, limit() { return this; }, session() { return this; },
+    async lean() { return [previous]; } }));
+  const caption = "ملقتش باك ٣ كيلو متأكد منه، بس ده خيار أصغر لو الوزن ينفع يتغير.";
+  const response = answer({ scope: "petyard", replyLanguage: "ar", outcomeReplies: { alternatives: caption },
+    productSearch: search({ query: "dog dry food", minimumPackageWeightGrams: 3000, sourceQuote: prior }) });
+  let calls = 0;
+  const result = await processAssistantRun(state.run._id, { getConfig: () => state.config,
+    adapterFactory: () => ({ async generate() { calls++; return response; } }),
+    readProducts: async (input, _config, { allowAlternatives }) => {
+      assert.equal(allowAlternatives, true);
+      assert.equal(input.filters.minimumPackageWeightGrams, 3000);
+      return outcome({ match: "smaller_package", products: [card({ matchingOfferCount: 1, matchingOffers: [{
+        variantId: null, price: 100, discountedPrice: null, finalPriceMinor: 10000, inStock: true, attributes: [{ name: "weight", value: 2500 }],
+      }] })] });
+    } });
+  assert.equal(result.status, "completed");
+  assert.equal(calls, 1);
+  const published = messageDto(state.messages[0]);
+  assert.equal(published.text, caption);
+  assert.equal(published.catalog.match, "smaller_package");
+  assert.equal(published.catalog.products[0].matchingOffer.packageWeightGrams, 2500);
+});
+
 test("runtime executes one lookup and one paid-adapter fixture call; lookup failure/timeout completes safely without retry", async (t) => {
   for (const mode of ["results", "failure", "timeout", "missing_location"]) {
     await t.test(mode, async (t) => {
@@ -457,7 +533,7 @@ test("runtime skips lookup for old clients, disabled search, unknown usage, urge
     await t.test(mode, async (t) => {
       const state = fixture(t, mode === "disabled" ? { productSearchEnabled: false } : {}); queue(state);
       if (mode === "legacy") delete state.run.catalogContext;
-      const extra = mode === "urgent" ? { scope: "urgent" } : mode === "clarify" ? { subjectAction: "clarify" } : mode === "warning_clarify" ? { dietaryWarningAction: "clarify" } : {};
+      const extra = mode === "urgent" ? { scope: "urgent", reply: "Get immediate veterinary attention now." } : mode === "clarify" ? { subjectAction: "clarify" } : mode === "warning_clarify" ? { dietaryWarningAction: "clarify" } : {};
       await processAssistantRun(state.run._id, { getConfig: () => state.config,
         adapterFactory: () => ({ async generate() { return { ...answer(extra), ...(mode === "unknown_usage" ? { usage: null } : {}) }; } }),
         readProducts: () => assert.fail("Unsafe or unsupported intent must not search") });

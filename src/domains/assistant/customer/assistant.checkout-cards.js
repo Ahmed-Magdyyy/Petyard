@@ -56,15 +56,3 @@ export function storedCheckoutDto(raw) {
     return buildCheckoutSnapshot(value, value.warehouseId, value.generatedAt); }
   catch { return null; }
 }
-
-export function renderCheckoutResponse(snapshot, language) {
-  const ar = language === "ar";
-  if (snapshot.status === "needs_location") return ar ? "اختار منطقة التوصيل في التطبيق الأول عشان أقدر أراجع سلتك." : "Select your delivery area in the app first so I can check your cart.";
-  if (snapshot.status === "unavailable") return ar ? "مش قادر أراجع تقدير السلة دلوقتي. جرّب تاني أو افتح السلة من التطبيق." : "I can't read your cart estimate right now. Try again or open your cart in the app.";
-  if (["missing_cart", "empty_cart"].includes(snapshot.status)) return ar ? "سلتك فاضية دلوقتي. ضيف المنتجات الأول، وبعدها نراجع حسابها." : "Your cart is empty. Add items first, then we can review the estimate.";
-  if (snapshot.status === "review_cart") return ar ? "محتويات السلة أو أسعارها اتغيّرت. راجعها في التطبيق قبل تأكيد الطلب؛ الحساب النهائي بيتحدّث في شاشة إتمام الطلب." : "Your cart contents or prices changed. Review them in the app before placing an order; checkout will refresh the final calculation.";
-  const subtotal = new Intl.NumberFormat(ar ? "ar-EG" : "en-EG", { maximumFractionDigits: 2 }).format(snapshot.pricing.subtotal);
-  if (snapshot.status === "needs_address") return ar ? `تقدير المنتجات ${subtotal} ${snapshot.currency}. كمّل عنوانك في شاشة إتمام الطلب عشان يظهر الشحن والإجمالي؛ لسه مفيش طلب اتعمل.` : `The item estimate is ${subtotal} ${snapshot.currency}. Complete your address in checkout to see shipping and the total; no order has been placed.`;
-  const total = new Intl.NumberFormat(ar ? "ar-EG" : "en-EG", { maximumFractionDigits: 2 }).format(snapshot.pricing.finalTotal);
-  return ar ? `التقدير بعد المحفظة ومع الشحن ${total} ${snapshot.currency}. افتح شاشة إتمام الطلب عشان تراجع الحساب وتختار الدفع وتأكد الطلب بنفسك. ده تقدير ولسه مفيش طلب اتعمل.` : `The estimate after wallet credit and shipping is ${total} ${snapshot.currency}. Open checkout to review the calculation, choose payment and place the order yourself. This is an estimate; no order has been placed.`;
-}

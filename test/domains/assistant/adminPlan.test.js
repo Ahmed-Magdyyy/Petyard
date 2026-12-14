@@ -8,14 +8,14 @@ const warehouse = "ab1111111111111111111111";
 const options = { maxChars: 4096, allowedWarehouseIds: [warehouse] };
 const report = (tool = "highest_selling_products", extras = {}) => ({ tool, arguments: {
   month: "2026-09", compareTo: null, metric: "units", warehouse: null, limit: null, ...extras } });
-const plan = (reports = [report()]) => ({ outcome: "reports", language: "ar", clarification: "none", reports });
+const plan = (reports = [report()]) => ({ outcome: "reports", language: "ar", clarification: "none", reply: "راجع أرقام المقارنة في الكارت.", unavailableReply: "التقرير غير متاح دلوقتي.", reports });
 const invalid = (value, overrides = options) => assert.throws(() => validateAdminPlan(value, overrides, now),
   (error) => error.code === "invalid_admin_plan" && error.status === 503);
 
 test("admin plans normalize three typed reports to the existing internal tool interface without any execution", () => {
   const value = plan([report("compare_order_months", { compareTo: "2026-08", metric: null }),
     report("lowest_selling_products", { metric: "item_value", limit: 10, warehouse: warehouse.toUpperCase() }), report()]);
-  assert.deepEqual(validateAdminPlan(value, options, now), { outcome: "reports", language: "ar", clarification: "none", reports: [
+  assert.deepEqual(validateAdminPlan(value, options, now), { outcome: "reports", language: "ar", clarification: "none", reply: "راجع أرقام المقارنة في الكارت.", unavailableReply: "التقرير غير متاح دلوقتي.", reports: [
     { tool: "compare_order_months", arguments: { month: "2026-09", compareTo: "2026-08" } },
     { tool: "lowest_selling_products", arguments: { month: "2026-09", metric: "item_value", limit: 10, warehouse } },
     { tool: "highest_selling_products", arguments: { month: "2026-09", metric: "units", limit: 5 } },
@@ -24,13 +24,13 @@ test("admin plans normalize three typed reports to the existing internal tool in
   assert.equal(value.reports[2].arguments.limit, null, "Normalization does not mutate model output");
 });
 
-test("clarification, unsupported and identity plans cannot contain executable report requests or free-form text", () => {
+test("clarification, unsupported and identity plans cannot contain executable report requests and retain their model-written reply", () => {
   for (const language of ["ar", "en", "arabizi"]) {
-    const value = { outcome: "clarify", language, clarification: "metric", reports: [] };
+    const value = { outcome: "clarify", language, clarification: "metric", reply: "تحب الترتيب بالعدد ولا بالقيمة؟", unavailableReply: "", reports: [] };
     assert.deepEqual(validateAdminPlan(value, options, now), value);
   }
   for (const outcome of ["unsupported", "identity"]) {
-    const value = { outcome, language: "ar", clarification: "none", reports: [] };
+    const value = { outcome, language: "ar", clarification: "none", reply: "أقدر أساعدك في التقارير المتاحة.", unavailableReply: "", reports: [] };
     assert.deepEqual(validateAdminPlan(value, options, now), value);
     invalid({ ...value, reports: [report()] }); invalid({ ...value, clarification: "request" });
   }

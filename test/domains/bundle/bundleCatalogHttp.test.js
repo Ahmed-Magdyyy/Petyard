@@ -150,6 +150,24 @@ test("empty filtered HTTP pages keep a cursor for later eligible bundles and re-
   assert.equal(second.body.data[0].discountedPrice, 125.5); assert.equal(second.body.nextCursor, null);
 });
 
+test("bundle cover wins over the component image, with the same fallback on Home and detail", async t => {
+  const f = await fixture(t);
+  const cover = "https://cdn.example.com/bundle.webp", component = "https://cdn.example.com/component.webp";
+  f.rows[0].image = cover; f.product.images = [{ url: component }];
+  const batch = async () => (await f.request(`/batch?warehouse=${w}&ids=${id(1)}`)).body.data[0];
+  assert.equal((await batch()).image, cover);
+  assert.equal((await batch()).components[0].image, component);
+  assert.equal((await f.request(`/${id(1)}?${parameters}`)).body.data.image, cover);
+  f.rows[0].status = "paused";
+  assert.equal((await batch()).image, cover);
+  f.rows[0].image = null;
+  assert.equal((await batch()).image, component);
+  f.rows[0].status = "published";
+  assert.equal((await f.request(`/${id(1)}?${parameters}`)).body.data.image, component);
+  f.rows[0].status = "draft";
+  assert.equal((await batch()).image, null);
+});
+
 test("shared HTTP errors distinguish unavailable store/warehouse from a successful empty catalog", async t => {
   const f = await fixture(t); f.unready = true;
   const unavailable = await f.request(`?${parameters}`); assert.equal(unavailable.status, 503);

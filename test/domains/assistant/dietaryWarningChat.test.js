@@ -38,11 +38,13 @@ test("scripted negated, questioned, quoted and hypothetical statements remain un
   assert.match(instructions, /no automatic edit, remove or restore/);
 });
 
-test("ambiguous warning observations publish a fixed clarification without new cautions or an extra attempt", async (t) => {
+test("ambiguous warning observations use the model's clarification without saving a warning or making a second call", async (t) => {
   const state = fixture(t, "هو عنده حساسية تقريبًا؟");
-  await state.finish(structuredReply({ reply: "Unsafe invented certainty", replyLanguage: "ar", dietaryWarningAction: "clarify" }));
+  const clarification = "تقصد إن عنده حساسية معروفة من أكل معين؟";
+  await state.finish(structuredReply({ reply: "Unsafe invented certainty", replyLanguage: "ar", dietaryWarningAction: "clarify",
+    outcomeReplies: { clarify: clarification } }));
   assert.equal(state.warnings.length, 0); assert.equal(state.run.publicCode, "dietary_warning_clarification_required");
-  assert.match(state.messages[0].text, /أنهي حيوان المقصود/); assert.doesNotMatch(state.messages[0].text, /Unsafe/);
+  assert.equal(state.messages[0].text, clarification);
   assert.equal(state.run.attempts.length, 1); assert.equal(state.chat.contextVersion, 0);
 });
 
@@ -79,7 +81,7 @@ test("foreign/fabricated observation is rejected after accounting without warnin
 });
 
 test("urgent guidance and subject ambiguity never capture even when a model proposes a report", async (t) => {
-  for (const extra of [{ scope: "urgent" }, { subjectAction: "clarify" }]) {
+  for (const extra of [{ scope: "urgent", reply: "Get immediate veterinary attention now." }, { subjectAction: "clarify" }]) {
     await t.test(JSON.stringify(extra), async (t) => {
       const state = fixture(t); await state.finish({ ...state.report(), ...extra });
       assert.equal(state.run.status, "completed"); assert.equal(state.warnings.length, 0);

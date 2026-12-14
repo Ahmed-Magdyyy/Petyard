@@ -20,6 +20,7 @@ function savedPlan(run) {
   if (plan?.version !== ADMIN_PLAN_VERSION || !Array.isArray(plan.reports) || run.attempts.length !== 1 || run.attempts[0].phase !== "plan" ||
       run.attempts[0].accounting !== "settled") reject("invalid_admin_plan", 503);
   return validateAdminPlan({ outcome: plan.outcome, language: plan.language, clarification: plan.clarification,
+    reply: plan.reply, unavailableReply: plan.unavailableReply,
     reports: plan.reports.map((report) => ({ tool: report.tool,
       arguments: { compareTo: null, metric: null, warehouse: null, limit: null, ...report.arguments } })) },
   { maxChars: run.config.maxOutputChars, allowedWarehouseIds: run.adminWarehouseIds ?? [] });

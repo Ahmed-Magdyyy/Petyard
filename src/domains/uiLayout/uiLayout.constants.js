@@ -49,4 +49,4 @@ export const UI_ASSET_MIME = Object.freeze({
 export const UI_ASSET_MAX_BYTES = 5 * 1024 * 1024;
 export const UI_ASSET_MAX_PIXELS = 25_000_000;
 
-export const UI_ASSET_USAGES = Object.freeze(["promo", "dynamic_item"]);
+export const UI_ASSET_USAGES = Object.freeze(["promo", "dynamic_item", "bundle"]);

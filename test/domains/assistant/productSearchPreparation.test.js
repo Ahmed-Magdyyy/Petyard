@@ -4,7 +4,7 @@ import mongoose from "mongoose";
 import { prepareProductSearch } from "../../../src/domains/assistant/customer/assistant.worker.service.js";
 import { readAssistantCatalog } from "../../../src/domains/assistant/products/assistant.catalog-read.js";
 import { productSearchBinding, productSearchIntent } from "../../../src/domains/assistant/products/assistant.product-search.js";
-import { outputSchema, validateResult } from "../../../src/domains/assistant/customer/assistant.policy.js";
+import { customerOutputSchema as outputSchema, validateResult } from "../../../src/domains/assistant/customer/assistant.policy.js";
 import { validateObject } from "../../../src/domains/assistant/providers/providerContract.js";
 import { customerChatFixture } from "./fixtures/customerChat.js";
 import { structuredReply, knownUsage } from "./fixtures/foundationPolicy.js";
@@ -63,7 +63,7 @@ test("exact filters reach the read unchanged and an unverified result never trig
   assert.equal(batch.result.status, "needs_verified_filters"); assert.equal(batch.intent.filters.minimumPackageWeightGrams, 3000);
   assert.equal(batch.intent.filters.maximumPriceMinor, 100000); assert.deepEqual(batch.result.products, []);
   state.run.subjectId = null; state.run.subjectFingerprint = null; state.source.subjectId = null; state.prepared.run = { ...state.run };
-  const unbound = await prepareProductSearch(state.prepared, result(), state.config, { readProducts: () => assert.fail("Pet must be resolved") });
+  const unbound = await prepareProductSearch(state.prepared, result({ scope: "health" }), state.config, { readProducts: () => assert.fail("Pet must be resolved for personalized health searches") });
   assert.equal(unbound.result.status, "needs_subject");
 });
 
@@ -117,7 +117,7 @@ test("retained filters require unexpired backend-provided user evidence", () => 
 test("unknown usage, unsupported tier, urgent scope, switching and uncertain warnings never reach lookup", async (t) => {
   const state = customerChatFixture(t);
   for (const response of [{ ...result(), usage: null }, { ...result(), serviceTier: "unverified" },
-    result({ scope: "urgent" }), result({ subjectAction: "create_unsaved" }), result({ subjectAction: "clarify" }),
+    result({ scope: "urgent", reply: "Get immediate veterinary attention now." }), result({ subjectAction: "create_unsaved" }), result({ subjectAction: "clarify" }),
     result({ dietaryWarningAction: "clarify" })]) {
     assert.equal(await prepareProductSearch(state.prepared, response, state.config, { readProducts: () => assert.fail("Must not search") }), null);
   }

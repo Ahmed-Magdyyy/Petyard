@@ -52,11 +52,3 @@ export function storedBookingDto(raw) {
       { actionsAllowed: value.action !== null, generatedAt: value.generatedAt });
   } catch { return null; }
 }
-export function renderBookingResponse(snapshot, language) {
-  const ar = language === "ar";
-  if (snapshot.status === "needs_location") return ar ? "اختار منطقتك الحالية في التطبيق الأول عشان أقدر أراجع خدمات بيتيارد. الحجز متاح في إسكندرية بس دلوقتي." : "Select your current area in the app so I can check Petyard services. Booking is currently available only in Alexandria.";
-  if (snapshot.status === "ineligible") return ar ? "خدمات الحجز متاحة في إسكندرية بس دلوقتي، ومش متاحة في منطقتك الحالية." : "Booking services are currently available only in Alexandria and are unavailable in your current area.";
-  if (snapshot.status === "unavailable") return ar ? "مش قادر أراجع الخدمات دلوقتي. جرّب تاني أو راجع الحجز من التطبيق؛ لسه مفيش حجز اتعمل." : "I can't check services right now. Try again or review booking in the app; no booking has been made.";
-  if (snapshot.status === "empty") return ar ? "مفيش خدمات وفروع متاحة للاختيار دلوقتي. جرّب تراجع الحجز من التطبيق بعدين." : "There are no services and branches available to choose from right now. Check booking in the app again later.";
-  return ar ? "دي خدمات بيتيارد وفروع إسكندرية من الكتالوج. اختار الخدمة والفرع والميعاد والحيوان، وبعدها راجع التفاصيل والأسعار قبل ما تأكد بنفسك. عرض الخدمات مش تأكيد لتوافر ميعاد ولسه مفيش حجز اتعمل." : "These are Petyard's catalog services and Alexandria branches. Select the service, branch, time and pet, then review the details and prices before confirming yourself. This list does not confirm appointment availability; no booking has been made.";
-}

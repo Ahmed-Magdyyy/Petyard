@@ -17,6 +17,8 @@ import { testConfig, testPolicy } from "./fixtures/foundationPolicy.js";
 import { matchesQuery } from "./fixtures/matchesQuery.js";
 import { mockAssistantTransactions } from "./fixtures/mockAssistantTransactions.js";
 
+const modelReply = language => language === "en" ? "Review the recorded figures in the report cards." : "تقدر تراجع الأرقام المسجلة في كروت التقارير.";
+const unavailableReply = "التقرير غير متاح دلوقتي.";
 const owner = new mongoose.Types.ObjectId();
 const config = testConfig();
 const invocation = (tool = "lowest_selling_products") => ({ tool,
@@ -32,7 +34,7 @@ function fixture(t, reports = [invocation()], language = "ar") {
   const run = new AssistantRun({ _id: new mongoose.Types.ObjectId(), owner, chat: chat._id, purpose: "admin_business", status: "queued", phase: "reports",
     key: "admin-business/report-test", hash: "synthetic", contextVersion: 0, input: "مبيعات سبتمبر", userSequence: 1, accounting: "settled",
     attempt: "paid-plan-1", attempts: [{ id: "paid-plan-1", number: 1, phase: "plan", accounting: "settled" }],
-    adminPlan: { version: ADMIN_PLAN_VERSION, outcome: "reports", language, clarification: "none", reports }, adminWarehouseIds: [],
+    adminPlan: { version: ADMIN_PLAN_VERSION, outcome: "reports", language, clarification: "none", reply: modelReply(language), unavailableReply, reports }, adminWarehouseIds: [],
     config: businessConfigSnapshot(config), deadline: new Date(Date.now() + 60000), createdAt: new Date() });
   const state = { run, chat, account: { owner, activeRun: run._id, blocked: false }, user: { _id: owner, role: "superAdmin", active: true,
     phoneVerified: true, account_status: "confirmed" }, messages: [], events: [], reads: [], sourceRows: [], onRead: null, onSave: null, options: { getConfig: () => config } };
@@ -71,7 +73,7 @@ test("all three reports use actual domain services, publish exact saved cards on
   assert.equal(state.run.attempts.length, 1); assert.equal(state.run.accounting, "settled"); assert.equal(state.account.activeRun, null);
   const result = await getBusinessRun(owner, String(state.run._id), config);
   assert.equal(result.reports[2].data.periods.current.metrics.totalSales, 300);
-  assert.equal(result.message.outcome, "reports"); assert.equal(result.message.language, "ar"); assert.match(result.message.text, /300/);
+  assert.equal(result.message.outcome, "reports"); assert.equal(result.message.language, "ar"); assert.equal(result.message.text, modelReply("ar"));
   assert.equal(result.message.reportHeaders.length, 3); assert.equal(result.reports[0].data.definition.stockAvailabilityAdjusted, false);
   assert.equal(result.reports[2].data.changes.totalSales.absolute, 0);
   const json = JSON.stringify(result);
@@ -84,8 +86,7 @@ test("stored comparison arguments survive real Mongoose casting; history contain
   const state = fixture(t, [invocation("compare_order_months")], "en");
   await processBusinessReports(state.run._id, state.options);
   const history = await getBusinessHistory(owner, {}, config);
-  assert.match(history.messages[0].text, /Recorded order total: 300/);
-  assert.match(history.messages[0].text, /not profit or net revenue/);
+  assert.equal(history.messages[0].text, modelReply("en"));
   assert.equal(history.messages[0].reportHeaders[0].id, "report-1");
   assert.equal(JSON.stringify(history).includes("periods"), false); assert.equal(JSON.stringify(history).includes("reportIntent"), false);
   assert.equal(state.messages[0].reportIntent[0].arguments.month, "2026-09");
@@ -101,7 +102,7 @@ test("clarification, identity and unsupported outcomes use two reply languages, 
   const state = fixture(t, []);
   for (const language of ["ar", "en", "arabizi"]) for (const outcome of ["clarify", "identity", "unsupported"]) {
     state.run.status = "queued"; state.run.responseMessage = null; state.account.activeRun = state.run._id;
-    state.run.adminPlan = { version: ADMIN_PLAN_VERSION, outcome, language, clarification: outcome === "clarify" ? "metric" : "none", reports: [] };
+    state.run.adminPlan = { version: ADMIN_PLAN_VERSION, outcome, language, clarification: outcome === "clarify" ? "metric" : "none", reply: language === "en" ? "Which metric would you like to use?" : "تحب تستخدم أنهي مقياس في التقرير؟", unavailableReply: "", reports: [] };
     assert.deepEqual(await processBusinessReports(state.run._id, state.options), { status: "completed" });
     const message = state.messages.at(-1);
     assert.equal(message.outcome, outcome); assert.equal(message.language, language === "arabizi" ? "ar" : language); assert.ok(message.text.length > 20);
@@ -168,7 +169,7 @@ test("item-value rankings keep exact row values, warehouse scope and missing-cat
   assert.equal(result.reports[0].data.results[0].recordedItemValue, 500);
   assert.equal(result.reports[0].data.results[0].catalogPresent, false);
   assert.equal(result.reports[0].data.filters.warehouse, warehouse);
-  assert.match(result.message.text, /first row value 500/); assert.match(result.message.text, /changed or deleted/);
+  assert.equal(result.reports[0].data.results[0].recordedItemValue, 500);
 });
 
 test("current configuration, password, block, ownership and active lock are checked before reads", async (t) => {
@@ -255,29 +256,29 @@ test("localized ranking responses preserve stock/currency caveats and never exce
   const request = invocation(); const result = await executeAdminAnalyticsTool(owner, request, state.options);
   const card = snapshotCard(request, 0, result, config, 1);
   for (const language of ["ar", "en", "arabizi"]) {
-    const rendered = renderBusinessResponse({ outcome: "reports", language }, [card], config);
-    assert.equal(rendered.language, language === "arabizi" ? "ar" : language); assert.match(rendered.text, /2026-09/); assert.ok(rendered.text.length > 150);
-    if (language === "arabizi") assert.deepEqual(rendered, renderBusinessResponse({ outcome: "reports", language: "ar" }, [card], config));
+    const rendered = renderBusinessResponse({ outcome: "reports", language, reply: modelReply(language), unavailableReply }, [card], config);
+    assert.equal(rendered.language, language === "arabizi" ? "ar" : language); assert.equal(rendered.text, modelReply(language));
+    if (language === "arabizi") assert.deepEqual(rendered, renderBusinessResponse({ outcome: "reports", language: "ar", reply: modelReply("ar"), unavailableReply }, [card], config));
   }
-  assert.throws(() => renderBusinessResponse({ outcome: "reports", language: "en" }, [card], { ...config, maxOutputChars: 10 }), { code: "admin_response_too_large" });
+  assert.throws(() => renderBusinessResponse({ outcome: "reports", language: "en", reply: modelReply("en"), unavailableReply }, [card], { ...config, maxOutputChars: 10 }), { code: "invalid_admin_plan" });
 });
 
 test("legacy Arabizi plans render all clarifications and failed reports as Arabic without mutating plans or cards", () => {
   for (const clarification of ["period", "baseline_period", "metric", "warehouse", "request"]) {
-    const plan = Object.freeze({ outcome:"clarify", language:"arabizi", clarification, reports:[] });
+    const plan = Object.freeze({ outcome:"clarify", language:"arabizi", clarification, reply: "تقصد أنهي تقرير بالضبط؟", unavailableReply: "", reports:[] });
     const response = renderBusinessResponse(plan, [], config);
     assert.equal(response.language,"ar");assert.match(response.text,/[\u0621-\u064a]/u);assert.equal(plan.language,"arabizi");
     assert.deepEqual(response,renderBusinessResponse({...plan,language:"ar"},[],config));
   }
   const cards=[unavailableCard(invocation(),0)],before=JSON.stringify(cards);
-  const result=renderBusinessResponse({outcome:"reports",language:"arabizi"},cards,config);
+  const result=renderBusinessResponse({outcome:"reports",language:"arabizi",reply:modelReply("ar"),unavailableReply},cards,config);
   assert.equal(result.language,"ar");assert.equal(result.outcome,"execution_error");assert.match(result.text,/غير متاح/);
   assert.equal(JSON.stringify(cards),before);
 });
 
 test("new Arabic-script replies preserve original Arabizi input and historical saved replies", async t => {
   const state=fixture(t,[],"arabizi"),originalInput="3ayez ta2reer shahr 9";
-  state.run.input=originalInput;state.run.adminPlan.outcome="clarify";state.run.adminPlan.clarification="period";
+  state.run.input=originalInput;state.run.adminPlan.outcome="clarify";state.run.adminPlan.clarification="period";state.run.adminPlan.reply="تقصد شهر وسنة إيه؟";state.run.adminPlan.unavailableReply="";
   const legacy=new AssistantAdminMessage({_id:new mongoose.Types.ObjectId(),owner,chat:state.chat._id,run:state.run._id,
     role:"assistant",sequence:1,text:"Te2sad shahr w sana eh?",language:"arabizi",outcome:"clarify",createdAt:new Date(),expiresAt:new Date("2100-01-01")});
   assert.equal(legacy.validateSync(),undefined);state.messages.push(legacy);

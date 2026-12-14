@@ -39,7 +39,7 @@ export function validateSchema(schema, { flatOnly = false } = {}) {
       allowed = ["type", "properties", "required", "additionalProperties"];
       if (field.additionalProperties !== false || !object(field.properties) || !Array.isArray(field.required)) fail("unsupported_schema");
       const keys = Object.keys(field.properties);
-      if (!keys.length || keys.length > 21 || field.required.length !== keys.length || new Set(field.required).size !== keys.length ||
+      if (!keys.length || keys.length > 22 || field.required.length !== keys.length || new Set(field.required).size !== keys.length ||
           keys.some((key) => !field.required.includes(key))) fail("unsupported_schema");
       for (const child of Object.values(field.properties)) visit(child, depth + 1);
     } else if (type === "array") {

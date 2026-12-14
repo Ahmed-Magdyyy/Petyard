@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createOpenAIResponsesAdapter } from "../../../src/domains/assistant/providers/openaiResponses.js";
-import { outputSchema } from "../../../src/domains/assistant/customer/assistant.policy.js";
+import { customerOutputSchema as outputSchema } from "../../../src/domains/assistant/customer/assistant.policy.js";
 import { bindReferenceQuery, boundReferenceQuery, normalizationSchema, referencePreparationSchema, unwrapReferenceResult, canQueueReferenceAnswer, validateNormalization } from "../../../src/domains/assistant/customer/assistant.reference-query.js";
 import { validateSchema, validateObject } from "../../../src/domains/assistant/providers/providerContract.js";
 import { queryEmbeddingIdentity } from "../../../src/domains/assistant/customer/assistant.query-embedding.js";

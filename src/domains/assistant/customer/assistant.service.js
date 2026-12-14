@@ -4,7 +4,7 @@ import { AssistantAccount, AssistantChat, AssistantMemory, AssistantMessage, Ass
 import { requireEnabled, periods, expiry } from "../shared/assistant.config.js";
 import { reject } from "../shared/assistant.errors.js";
 import { activeRunIdForPurpose, admitMessage, assertAccess, event, getState, settleCost, transaction, unlock } from "../shared/assistant.store.js";
-import { invalidateContext, newSubject, selectInitialSubject, subjectsFor, validateActiveSubject } from "./assistant.context.js";
+import { invalidateContext, newSubject, selectInitialSubject, selectSubjectFromAnswer, subjectsFor, validateActiveSubject } from "./assistant.context.js";
 import { chatDto, memoryDto, messageDto, metadataDto, runDto } from "../shared/assistant.dto.js";
 import { fields, memoryInput, objectId, page, subjectId, submission, text } from "../shared/assistant.validation.js";
 import { recordAttempt, REFERENCE_FLOW_VERSION } from "../shared/assistant.attempts.js";
@@ -97,14 +97,15 @@ export async function submitMessage(owner, body, key, config) {
     admitMessage(account, config, now);
     const subjects = await subjectsFor(owner, chat, config, session, now);
     await validateActiveSubject(chat, subjects, session);
-    const selected = input.subjectId === undefined && chat.awaitingSubject ? null : selectInitialSubject(subjects, chat.activeSubject, input.subjectId);
-    const awaiting = input.subjectId === undefined ? chat.awaitingSubject : input.subjectId === null;
-    if (selected !== chat.activeSubject || awaiting !== chat.awaitingSubject) chat.contextVersion += 1;
+    const fromAnswer = chat.awaitingSubject && input.subjectId == null ? selectSubjectFromAnswer(subjects, input.text) : null;
+    const selected = fromAnswer ?? (input.subjectId === undefined && chat.awaitingSubject ? null : selectInitialSubject(subjects, chat.activeSubject, input.subjectId));
+    const awaiting = selected === null && (input.subjectId === null || Boolean(chat.awaitingSubject));
+    if (selected !== chat.activeSubject || awaiting !== (chat.awaitingSubject ?? false)) chat.contextVersion += 1;
     chat.activeSubject = selected;
     chat.awaitingSubject = awaiting;
     chat.nextSequence += 1;
     const [run] = await AssistantRun.create([{ owner, chat: chat._id, key, hash, purpose: runPurposes.customer, status: "queued", contextVersion: chat.contextVersion,
-      subjectId: selected, subjectExplicit: input.subjectId !== undefined, phase: "resolve", referenceFlowVersion: REFERENCE_FLOW_VERSION, input: input.text,
+      subjectId: selected, subjectExplicit: input.subjectId != null || fromAnswer !== null, phase: "resolve", referenceFlowVersion: REFERENCE_FLOW_VERSION, input: input.text,
       ...(input.catalogContext === undefined ? {} : { catalogContext: input.catalogContext }),
       ...(input.bookingContext === undefined ? {} : { bookingContext: input.bookingContext }),
       userSequence: chat.nextSequence, config: { ...config }, deadline: new Date(now.getTime() + config.queueTimeoutMs) }], { session });

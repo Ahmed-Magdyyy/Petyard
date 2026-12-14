@@ -59,6 +59,19 @@ test("body injection and invalid types are rejected on non-HTTP paths", async ()
   }
 });
 
+test("bundle images are optional, preserved by old edits and removable with null", async () => {
+  const f = fixture(), image = "https://cdn.example.com/offer.webp";
+  const { bundle: draft } = await f.service.create(actor, { ...body(), image });
+  assert.equal(draft.image, image);
+  const update = await f.service.replace(actor, draft.id, { ...body(), expectedRevision: 1 });
+  assert.equal(update.bundle.image, image);
+  const removed = await f.service.replace(actor, draft.id, { ...body(), expectedRevision: 2, image: null });
+  assert.equal(removed.bundle.image, null);
+  for (const image of ["http://cdn.example.com/offer.webp", "https://127.0.0.1/file.jpg", "https://u:p@cdn.example.com/a.jpg", 2, ""]) {
+    await assert.rejects(f.service.create(actor, { ...body(), image }), { statusCode: 400 });
+  }
+});
+
 test("missing products, changed type and ambiguous/missing variants cannot be saved", async () => {
   const f = fixture(); f.products = []; await assert.rejects(f.service.create(actor, body()), { code: "BUNDLE_COMPONENT_CHANGED" });
   f.products = [{ _id: productId, type: "VARIANT", variants: [] }];

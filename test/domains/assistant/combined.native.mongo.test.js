@@ -145,7 +145,10 @@ test("isolated current mixed-cart, business processing and native outcome report
         assert.equal((await submitBusinessMessage(adminId, { text }, key, config)).duplicate, true);
         const adapter = { async generate(request) { assert.ok(fakeCalls < plan.maxFakeCalls); fakeCalls++;
           assert.equal(request.messages.at(-1).content, text); assert.deepEqual(request.tools, []);
-          return { structured: { outcome: "reports", language, clarification: "none", reports: [{ tool: "compare_order_months",
+          return { structured: { outcome: "reports", language, clarification: "none",
+            reply: language === "ar" ? "راجع أرقام المقارنة في الكارت." : "Review the comparison figures in the card.",
+            unavailableReply: language === "ar" ? "معرفتش أقرأ أرقام المقارنة دلوقتي." : "I couldn't read the comparison figures now.",
+            reports: [{ tool: "compare_order_months",
             arguments: { month: "2026-09", compareTo: "2026-08", metric: null, warehouse: id(W), limit: null } }] },
             usage: knownUsage, serviceTier: "default", finishReason: "completed", toolCalls: [], providerRequestId: `fictional-${language}`, latencyMs: 5 };
         } };

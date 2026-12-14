@@ -25,7 +25,7 @@ const owner = new mongoose.Types.ObjectId();
 const chatId = new mongoose.Types.ObjectId();
 const warehouseId = new mongoose.Types.ObjectId();
 const config = testConfig();
-const plan = (extras = {}) => ({ outcome: "reports", language: "ar", clarification: "none", reports: [
+const plan = (extras = {}) => ({ outcome: "reports", language: "ar", clarification: "none", reply: "راجع أرقام المقارنة في الكارت.", unavailableReply: "التقرير غير متاح دلوقتي.", reports: [
   { tool: "lowest_selling_products", arguments: { month: "2026-09", compareTo: null, metric: "units", warehouse: null, limit: null } },
 ], ...extras });
 const response = (extras = {}) => ({ structured: plan(), usage: knownUsage, serviceTier: "default", finishReason: "completed", toolCalls: [], providerRequestId: "local-request", latencyMs: 12, ...extras });
@@ -281,7 +281,7 @@ test("planner uses the real adapter over local HTTP, with the Postman fixture se
         usage: { input_tokens: 100, input_tokens_details: { cached_tokens: 0 }, output_tokens: 20,
           output_tokens_details: { reasoning_tokens: 5 }, total_tokens: 120 },
         output: [{ type: "message", role: "assistant", content: [{ type: "output_text",
-          text: JSON.stringify(plan({ outcome: "clarify", clarification: "metric", reports: [] })) }] }] }));
+          text: JSON.stringify(plan({ outcome: "clarify", clarification: "metric", reply: "تقصد أنهي فترة للتقرير؟", unavailableReply: "", reports: [] })) }] }] }));
     });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     t.after(() => new Promise((resolve) => server.close(resolve)));

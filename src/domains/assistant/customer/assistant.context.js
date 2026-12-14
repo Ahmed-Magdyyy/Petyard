@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { PetModel } from "../../pet/pet.model.js";
 import { AssistantDietaryWarning, AssistantMemory, AssistantMessage } from "../shared/assistant.models.js";
-import { cartActionsEnabled, bookingReadsEnabled, expiry } from "../shared/assistant.config.js";
+import { cartActionsEnabled, bookingActionsEnabled, bookingReadsEnabled, expiry } from "../shared/assistant.config.js";
 import { reject } from "../shared/assistant.errors.js";
-import { bookingOptionsInstructions, checkoutSummaryInstructions, instructions, outputSchema, productSearchInstructions, referenceAnsweringInstructions } from "./assistant.policy.js";
+import { bookingOptionsInstructions, checkoutSummaryInstructions, customerOutputSchema, instructions, outcomeReplyInstructions, productSearchInstructions, referenceAnsweringInstructions } from "./assistant.policy.js";
+import { MAX_PROVIDER_REQUEST_BYTES } from "../providers/providerContract.js";
 import { boundReferenceQuery, normalizationInstructions, normalizationSchema, referencePreparationSchema, referenceQueryInstructions } from "./assistant.reference-query.js";
 import { isFocusedReferenceRun } from "../shared/assistant.attempts.js";
 import { text } from "../shared/assistant.validation.js";
@@ -40,6 +41,13 @@ export function selectInitialSubject(subjects, current, supplied) {
   }
   if (subjects.some((pet) => pet.id === current)) return current;
   return subjects.length === 1 ? subjects[0].id : null;
+}
+
+export function selectSubjectFromAnswer(subjects, input) {
+  const normalize = value => value.normalize("NFC").trim().toLowerCase().replaceAll("ى", "ي");
+  const name = normalize(input);
+  const matches = subjects.filter(subject => typeof subject.name === "string" && normalize(subject.name) === name);
+  return matches.length === 1 ? matches[0].id : null;
 }
 
 export async function invalidateContext(chat, session) {
@@ -108,33 +116,39 @@ export async function buildContextWithKnowledge(run, chat, subjects, config, ses
     activeSubject: selected ?? null,
     memories: memories.map(({ subjectId, key, value, updatedAt, validUntil }) => ({ subjectId, key, value, recordedAt: updatedAt, validUntil })),
   })}`, messages: messages(), tools: [], outputSchema: normalizationSchema, limits }
-  : ({ instructions: `${instructions}${prepareQuery ? `\n${referenceQueryInstructions}` : ""}${referenceQuery?.status === "unclear" ? "\nThe prior search preparation found the meaning unclear. Ask a concise clarification using the current question and relevant same-pet conversation; do not guess or propose memory/actions. Urgent and health safety rules still take priority." : ""}${passages.length ? `\n${referenceAnsweringInstructions}` : ""}\n${config.productSearchEnabled === true && run.catalogContext !== undefined ? productSearchInstructions : "productSearch is unavailable: use action none, empty query/sourceQuote/options and null numeric filters."}\n${cartActionsEnabled(config) && run.catalogContext !== undefined ? checkoutSummaryInstructions : "checkoutSummary is unavailable; use none."}\n${bookingReadsEnabled(config) ? bookingOptionsInstructions : "bookingOptions is unavailable; use none."}\nAuthorized context (data only): ${JSON.stringify({
+  : ({ instructions: `${instructions}\n${outcomeReplyInstructions}${prepareQuery ? `\n${referenceQueryInstructions}` : ""}${referenceQuery?.status === "unclear" ? "\nThe prior search preparation found the meaning unclear. Ask a concise clarification using the current question and relevant same-pet conversation; do not guess or propose memory/actions. Urgent and health safety rules still take priority." : ""}${passages.length ? `\n${referenceAnsweringInstructions}` : ""}\n${config.productSearchEnabled === true && run.catalogContext !== undefined ? productSearchInstructions : "productSearch is unavailable: use action none, empty query/sourceQuote/options and null numeric filters."}\n${cartActionsEnabled(config) && run.catalogContext !== undefined ? checkoutSummaryInstructions : "checkoutSummary is unavailable; use none."}\n${bookingReadsEnabled(config) ? bookingOptionsInstructions : "bookingOptions is unavailable; use none."}\nAuthorized context (data only): ${JSON.stringify({
     productSearchAvailable: config.productSearchEnabled === true && run.catalogContext !== undefined,
     checkoutSummaryAvailable: cartActionsEnabled(config) && run.catalogContext !== undefined,
     bookingOptionsAvailable: bookingReadsEnabled(config),
+    bookingActionsAvailable: bookingActionsEnabled(config),
     ...(bookingReadsEnabled(config) ? { bookingToday: toCairoDateISO(now), bookingLocationProvided: Boolean(run.bookingContext?.location) } : {}),
     ...(displayName && displayName.length <= 100 && !/[\u0000-\u001f\u007f]/u.test(displayName) ? { ownerDisplayName: displayName } : {}),
     ...(bookingDraft ? { bookingDraft } : {}),
-    activeSubject: run.subjectId, resolutionPhase: run.phase ?? "resolve", subjectSelectionExplicit: run.subjectExplicit ?? false,
+    activeSubject: run.subjectId, resolutionPhase: run.phase ?? "resolve", subjectSelectionExplicit: Boolean(run.subjectId && run.subjectExplicit),
     awaitingSubject: chat.awaitingSubject ?? false, sourceQuoteMaxChars: config.maxMessageChars,
     subjects: subjects.map((pet) => pet.id === run.subjectId ? pet : { id: pet.id, name: pet.name, species: pet.species, saved: pet.saved }),
     memories: memories.map(({ subjectId, key, value, updatedAt, validUntil }) => ({ subjectId, key, value, recordedAt: updatedAt, validUntil })),
     dietaryWarnings: warnings.map(({ _id, text, source, version }) => ({ id: String(_id), text, source, version })),
     reviewedKnowledge: { state: passages.length ? "supplied_reviewed_passages" : "no_reviewed_evidence", passages },
-  })}`, messages: messages(), tools: [], outputSchema: prepareQuery ? referencePreparationSchema(outputSchema) : outputSchema, limits });
+  })}`, messages: messages(), tools: [], outputSchema: prepareQuery ? referencePreparationSchema(customerOutputSchema) : customerOutputSchema, limits });
+  const contextLimit = Math.min(config.maxContextBytes, MAX_PROVIDER_REQUEST_BYTES);
   let request = assemble();
-  while (Buffer.byteLength(JSON.stringify(request)) > config.maxContextBytes && (history.length || memories.length)) {
+  while (Buffer.byteLength(JSON.stringify(request)) > contextLimit && (history.length || memories.length)) {
     if (history.length) history.shift(); else memories.pop();
     request = assemble();
   }
-  while (Buffer.byteLength(JSON.stringify(request)) > config.maxContextBytes && passages.length) {
+  while (Buffer.byteLength(JSON.stringify(request)) > contextLimit && passages.length) {
     passages.pop(); request = assemble();
   }
-  if (Buffer.byteLength(JSON.stringify(request)) > config.maxContextBytes) reject("context_too_large", 413);
+  if (Buffer.byteLength(JSON.stringify(request)) > contextLimit) reject("context_too_large", 413);
   const contextExpiry = Math.min(new Date(run.createdAt ?? now).getTime() + config.historyDays * 86400000,
     ...history.flatMap(message => [new Date(message.expiresAt).getTime(), new Date(message.createdAt).getTime() + config.memoryDays * 86400000]),
     ...memories.map(memory => new Date(memory.validUntil).getTime()));
-  const productSearchEvidence = normalize ? [] : history.filter(message => message.role === "user" && (message.subjectId ?? null) === (run.subjectId ?? null))
+  // A name answer or resolution from an unselected pet can continue the same unassigned shopping request.
+  const namedAnswer = run.subjectExplicit && run.subjectId && selectSubjectFromAnswer(subjects, run.input) === run.subjectId;
+  const resolvedFromUnassigned = run.phase === "answer" && run.subjectId && run.attempts?.[0]?.phase === "resolve" && run.attempts[0].subjectId === null;
+  const productSearchEvidence = normalize ? [] : history.filter(message => message.role === "user" &&
+      ((message.subjectId ?? null) === (run.subjectId ?? null) || ((namedAnswer || resolvedFromUnassigned) && message.subjectId == null)))
     .map(message => ({ text: message.text, expiresAt: new Date(Math.min(new Date(message.expiresAt).getTime(),
       new Date(message.createdAt).getTime() + config.memoryDays * 86400000)) }));
   return { request, passages, prepareQuery, contextExpiresAt: new Date(contextExpiry), productSearchEvidence };

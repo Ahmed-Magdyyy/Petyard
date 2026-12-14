@@ -64,12 +64,14 @@ test("real JWT authentication denies guests, invalid tokens and every non-superA
 test("superAdmin draft requests use standard validators and forward the authenticated actor", async t => {
   const f = await fixture(t);
   assert.equal((await f.request("POST", "", body())).status, 201);
+  assert.equal((await f.request("POST", "", { ...body(), image: "https://cdn.example.com/bundle.webp" })).status, 201);
   assert.equal((await f.request("GET")).status, 200); assert.equal((await f.request("GET", `/${draftId}`)).status, 200);
   assert.equal((await f.request("PUT", `/${draftId}`, { ...body(), expectedRevision: 1 })).status, 200);
   assert.equal((await f.request("POST", `/${draftId}/publish`, { expectedRevision: 1 })).status, 200);
   assert.equal((await f.request("POST", `/${draftId}/pause`, { expectedRevision: 2 })).status, 200);
   const removed = await f.request("DELETE", `/${draftId}`, { expectedRevision: 1 }); assert.equal(removed.status, 204); assert.equal(removed.body, null);
-  assert.deepEqual(f.calls.map(call => call.method), ["create", "list", "get", "replace", "publish", "pause", "remove"]);
+  assert.deepEqual(f.calls.map(call => call.method), ["create", "create", "list", "get", "replace", "publish", "pause", "remove"]);
+  assert.equal(f.calls[1].args[1].image, "https://cdn.example.com/bundle.webp");
   assert.ok(f.calls.every(call => call.args[0]._id === userId));
 });
 
@@ -160,10 +162,10 @@ test("composed HTTP/auth/validator/service flow preserves the saved DTO and reje
     { productId, productType: "SIMPLE", quantity: 2 }, { productId, productType: "SIMPLE", quantity: 1 }] });
   assert.equal(created.status, 201);
   const first = created.body.data.bundle;
-  assert.deepEqual(Object.keys(first).sort(), ["id", "origin", "status", "revision", "name_en", "name_ar", "desc_en", "desc_ar",
+  assert.deepEqual(Object.keys(first).sort(), ["id", "origin", "status", "revision", "name_en", "name_ar", "desc_en", "desc_ar", "image",
     "currency", "pricePiastres", "price", "components", "createdBy", "updatedBy", "createdAt", "updatedAt",
     "publishedBy", "publishedAt", "pausedBy", "pausedAt"].sort());
-  assert.equal(first.name_en, "Fixed bundle"); assert.equal(first.components[0].quantity, 3);
+  assert.equal(first.name_en, "Fixed bundle"); assert.equal(first.components[0].quantity, 3); assert.equal(first.image, null);
   assert.equal(first.components[0].variantId, null); assert.equal(first.pricePiastres, 12550);
   assert.equal(first.price, 125.5); assert.equal(first.createdBy, userId); assert.equal(first.revision, 1);
   assert.equal(first.origin, "manual"); assert.equal(first.status, "draft"); assert.ok(Number.isFinite(Date.parse(first.createdAt)));

@@ -5,26 +5,26 @@ import { cartActionsEnabled, bookingActionsEnabled, bookingReadsEnabled, loadAss
 import { AssistantError, reject } from "../shared/assistant.errors.js";
 import { assertAccess, event, getState, reserveCost, settleCost, transaction, unlock } from "../shared/assistant.store.js";
 import { buildContextWithKnowledge, PET_CONTEXT_FIELDS, retainMemory, subjectFingerprint, subjectFromPet, subjectsFor, validateActiveSubject } from "./assistant.context.js";
-import { dietaryWarningClarification, dietaryWarningObservation, validateResult } from "./assistant.policy.js";
+import { dietaryWarningObservation, replyForOutcome, validateResult } from "./assistant.policy.js";
 import { recordDietaryWarning } from "./assistant.dietary-warnings.js";
 import { TOPIC_TAXONOMY_VERSION } from "../reporting/assistant.topics.js";
 import { createAssistantAdapter } from "../providers/assistantProvider.js";
 import { AssistantProviderError } from "../providers/providerContract.js";
 import { retrieveKnowledgeBatch, retrieveReviewedPassages } from "./assistant.knowledge.js";
 import { beginAttempt, isFocusedReferenceRun, queuedWorkFilter, queueAnswer, recordAttempt } from "../shared/assistant.attempts.js";
-import { applySubjectChange, bindRunSubject, resolveSubjectDecision, subjectClarification } from "./assistant.subjects.js";
+import { applySubjectChange, bindRunSubject, resolveSubjectDecision } from "./assistant.subjects.js";
 import { enqueueAssistantReviewAlerts } from "../review/assistant.notifications.js";
 import { customerRunFilter, isCustomerRun } from "../shared/assistant.purpose.js";
 import { productSearchBinding, productSearchContext, productSearchIntent } from "../products/assistant.product-search.js";
-import { buildCatalogSnapshot, renderCatalogResponse } from "../products/assistant.product-cards.js";
-import { buildCheckoutSnapshot, renderCheckoutResponse } from "./assistant.checkout-cards.js";
-import { buildBookingSnapshot, renderBookingResponse } from "./assistant.booking-cards.js";
+import { buildCatalogSnapshot } from "../products/assistant.product-cards.js";
+import { buildCheckoutSnapshot } from "./assistant.checkout-cards.js";
+import { buildBookingSnapshot } from "./assistant.booking-cards.js";
 import { bookingContextInput } from "./assistant.booking-context.js";
 import { advanceBookingSelection } from "./assistant.booking-selection.js";
-import { loadBookingSelection, selectionBinding, selectionCard, renderBookingSelection } from "./assistant.booking-selection-chat.js";
+import { loadBookingSelection, selectionBinding } from "./assistant.booking-selection-chat.js";
 import { loadReferenceRetrievalConfig } from "../references/assistant.reference-config.js";
 import { fenceReferenceSources } from "../references/assistant.reference-search.js";
-import { bindReferenceQuery, boundReferenceQuery, canQueueReferenceAnswer, meaningClarificationReply, unwrapReferenceResult, validateNormalization } from "./assistant.reference-query.js";
+import { bindReferenceQuery, boundReferenceQuery, canQueueReferenceAnswer, unwrapReferenceResult, validateNormalization } from "./assistant.reference-query.js";
 
 const noUsage = Object.freeze({ inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningTokens: 0, totalTokens: 0 });
 async function eligibleUser(owner, run, session, includeName = false) {
@@ -183,9 +183,10 @@ export async function prepareProductSearch(prepared, result, config, { context, 
           if (input.warehouseId !== searchContext.warehouseId || input.query !== intent.query) reject("invalid_catalog_context");
           const retrieve = readSemantic ?? (await import("../products/assistant.catalog-semantic.js")).retrieveCatalogSemanticCandidates;
           return retrieve({ run, config, signal: controller.signal, request: { ...input, binding, species: scope.subject?.species ?? null } });
-        } } : undefined;
+        } } : {};
         outcome = await lookup({ query: intent.query, ...searchContext, subject: scope.subject, warnings,
-          ...(intent.constrained ? { filters: intent.filters } : {}) }, config, semantic);
+          ...(intent.constrained ? { filters: intent.filters } : {}) }, config,
+        { ...semantic, allowAlternatives: Boolean(valid.outcomeReplies?.alternatives.trim()) });
         // Validate and bound the snapshot before treating an otherwise successful read as usable.
         buildCatalogSnapshot(outcome, intent, searchContext, scope.subject, result.structured.replyLanguage);
       } catch {
@@ -393,20 +394,17 @@ export async function finishRun(prepared, result, error, { dispatched = true, cu
         (result.referenceAction === "clarify" || boundReferenceQuery(run)?.status === "unclear");
       if (meaningClarification) {
         if (valid.productSearch || valid.checkoutSummary || valid.bookingOptions || warning?.kind === "report") reject("invalid_reference_query", 503);
-        valid.reply = meaningClarificationReply(result.structured.replyLanguage);
-        valid.memory = null;
       }
-      if (decision.kind === "clarify") {
-        valid.reply = subjectClarification(result.structured.replyLanguage);
-        valid.memory = null;
-      }
-      if (warning?.kind === "clarify") {
-        valid.reply = dietaryWarningClarification(result.structured.replyLanguage);
+      if (meaningClarification || decision.kind === "clarify" || warning?.kind === "clarify") {
+        if (meaningClarification || result.structured.subjectAction !== "clarify" || !/[؟?]$/u.test(valid.reply)) {
+          valid.reply = replyForOutcome(valid, "clarify");
+        }
+        if (!/[؟?]$/u.test(valid.reply)) reject("invalid_assistant_result", 503);
         valid.memory = null;
       }
       if (["clarify", "urgent"].includes(decision.kind)) {
         valid.memory = null;
-        if (!run.subjectExplicit) {
+        if (!run.subjectExplicit || !run.subjectId) {
           await bindRunSubject(run, chat, null, session, { awaiting: true });
           run.subjectFingerprint = null;
         }
@@ -419,14 +417,17 @@ export async function finishRun(prepared, result, error, { dispatched = true, cu
         if (!source || source.text !== run.input || (source.subjectId ?? null) !== run.subjectId) reject("context_changed", 409);
         if (productSearchBatch.result.products?.some(card => card.type === "BUNDLE") && (currentConfig ?? config).bundleCartEnabled !== true) reject("bundle_cart_actions_unavailable", 503);
         catalog = buildCatalogSnapshot(productSearchBatch.result, valid.productSearch, context, subjects.find((pet) => pet.id === run.subjectId), result.structured.replyLanguage);
-        valid.reply = renderCatalogResponse(catalog, result.structured.replyLanguage);
+        const outcome = { needs_verified_filters: "no_match", empty: "no_match",
+          needs_subject: "clarify", food_review_required: "clarify" }[catalog.status] ?? catalog.status;
+        valid.reply = replyForOutcome(valid, catalog.match === "smaller_package" ? "alternatives" : outcome);
       }
       if (valid.checkoutSummary && decision.kind === "publish" && warning?.kind !== "clarify") {
         const context = productSearchContext(run.catalogContext, result.structured.replyLanguage);
         if (!checkoutBatch || checkoutBatch.binding !== checkoutBinding(run, context)) reject("context_changed", 409);
         await assertRunSource(run, session);
         checkout = buildCheckoutSnapshot(checkoutBatch.snapshot, context.warehouseId, checkoutBatch.snapshot.generatedAt);
-        valid.reply = renderCheckoutResponse(checkout, result.structured.replyLanguage);
+        valid.reply = replyForOutcome(valid, { missing_cart: "empty", empty_cart: "empty", review_cart: "needs_review",
+          summary: "results" }[checkout.status] ?? checkout.status);
         valid.memory = null;
       }
       if (valid.bookingOptions && decision.kind === "publish" && warning?.kind !== "clarify") {
@@ -437,24 +438,22 @@ export async function finishRun(prepared, result, error, { dispatched = true, cu
         const snapshot = bookingBatch.snapshot;
         booking = buildBookingSnapshot({ ...snapshot, eligible: ["ready", "empty"].includes(snapshot.status), governorateCode: "alexandria" },
           { actionsAllowed: snapshot.action !== null && bookingActionsEnabled(currentConfig ?? config), generatedAt: snapshot.generatedAt });
-        valid.reply = renderBookingResponse(booking, result.structured.replyLanguage);
         const proposal = result.structured.bookingOptions;
         const selected = advanceBookingSelection({ intent: { ...proposal, action: proposal.action === "read" ? "none" : proposal.action },
           latestInput: run.input, catalog: booking, binding: selectionBinding(run), previous: previous?.state ?? null });
         bookingSelection = JSON.stringify(selected.state);
         if (Buffer.byteLength(bookingSelection) > 4096) reject("invalid_booking_selection", 503);
-        if (["collecting", "choice_unavailable", "selection_complete"].includes(selected.status) &&
-          (proposal.action !== "read" || previous)) valid.reply = renderBookingSelection(selectionCard(bookingSelection, booking, run.subjectId), result.structured.replyLanguage);
+        const selectionOutcome = { collecting: "clarify", choice_unavailable: "no_match", selection_complete: "needs_review" }[selected.status];
+        const bookingOutcome = booking.status === "ready" ? "results" : booking.status;
+        valid.reply = replyForOutcome(valid, (proposal.action !== "read" || previous) && selectionOutcome
+          ? selectionOutcome : bookingOutcome);
         valid.memory = null;
       }
       if (decision.kind === "publish" && !meaningClarification && warning?.kind !== "clarify" &&
         clinicOfferAllowed(valid, result.structured.bookingOptions, currentConfig ?? config) &&
         bookingBatch?.binding === bookingBinding(run, result.structured.replyLanguage, result.structured.bookingOptions, null) &&
         bookingBatch.snapshot.status === "ready" && bookingBatch.snapshot.services.some(service => service.type === "CLINIC" && service.options.length)) {
-        const offer = result.structured.replyLanguage === "ar"
-          ? "ممكن أساعد في حجز كشف في عيادة بيتيارد في إسكندرية. نراجع خيارات الحجز؟"
-          : "If you'd like, I can show you how to book a vet visit at a Petyard clinic in Alexandria.";
-        if (valid.reply.length + 2 + offer.length <= config.maxOutputChars) valid.reply += `\n\n${offer}`;
+        booking = bookingBatch.snapshot;
       }
       if (!valid.reply.trim()) reject("invalid_assistant_result", 503);
       if (valid.reply.length > config.maxOutputChars) reject("invalid_assistant_result", 503);

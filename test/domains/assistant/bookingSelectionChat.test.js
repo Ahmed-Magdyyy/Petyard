@@ -9,8 +9,8 @@ import { matchesQuery } from "./fixtures/matchesQuery.js";
 import { beginAttempt } from "../../../src/domains/assistant/shared/assistant.attempts.js";
 import { AssistantMessage, AssistantBudget } from "../../../src/domains/assistant/shared/assistant.models.js";
 import { prepareBookingOptions, finishRun, processAssistantRun } from "../../../src/domains/assistant/customer/assistant.worker.service.js";
-import { loadBookingSelection, selectionCard, renderBookingSelection } from "../../../src/domains/assistant/customer/assistant.booking-selection-chat.js";
-import { validateResult, outputSchema } from "../../../src/domains/assistant/customer/assistant.policy.js";
+import { loadBookingSelection, selectionCard } from "../../../src/domains/assistant/customer/assistant.booking-selection-chat.js";
+import { validateResult, customerOutputSchema as outputSchema } from "../../../src/domains/assistant/customer/assistant.policy.js";
 import { messageDto } from "../../../src/domains/assistant/shared/assistant.dto.js";
 import { buildContext } from "../../../src/domains/assistant/customer/assistant.context.js";
 import { createOpenAIResponsesAdapter } from "../../../src/domains/assistant/providers/openaiResponses.js";
@@ -88,7 +88,7 @@ test("discovery, service, branch and time choices survive multiple distinct runs
 test("accepting an urgent clinic invitation enters discovery through the existing location checks", async t => {
   for (const mode of ["eligible", "outside", "missing"]) await t.test(mode, async t => {
     const s = fixture(t, "My cat cannot breathe"); let reads = 0;
-    const urgent = await s.complete(response(selection(), { scope: "urgent", primaryTopic: "health_symptoms" }), () => assert.fail("Urgent guidance must not wait for discovery"));
+    const urgent = await s.complete(response(selection(), { scope: "urgent", reply: "Get immediate veterinary attention. If you're in Alexandria, I can also check clinic options.", primaryTopic: "health_symptoms" }), () => assert.fail("Urgent guidance must not wait for discovery"));
     assert.match(urgent.text, /If you're in Alexandria/); assert.equal(urgent.booking, undefined);
     s.next("Yes, show the clinic booking options");
     if (mode === "missing") { delete s.run.bookingContext; s.prepared.run = { ...s.run }; }
@@ -155,11 +155,11 @@ test("publication binds exact interpretation and previous snapshot and removes a
 });
 test("model cannot mix shopping and choices, smuggle fields into read/none or confirm through a selection action", () => {
   const config = { maxOutputChars: 4000 }, run = { input: "choices" }, allow = { allowBookingOptions: true, allowCheckoutSummary: true };
-  assert.equal(outputSchema.required.length, 21);
+  assert.equal(outputSchema.required.length, 22);
   for (const booking of [selection({ action: "confirm" }), selection({ action: "read", hour24: 16 }),
     selection({ action: "none", locationId: B }), { ...selection(), owner: B }]) assert.throws(() => validateResult(response(booking), run, config, [], allow));
   assert.throws(() => validateResult(response(fullIntent("choices"), { checkoutSummary: "read" }), run, config, [], allow), { code: "booking_options_unavailable" });
-  assert.equal(validateResult(response(fullIntent("choices"), { scope: "urgent" }), run, config, [], allow).bookingOptions, false);
+  assert.equal(validateResult(response(fullIntent("choices"), { scope: "urgent", reply: "Get immediate veterinary attention. If you're in Alexandria, I can also check clinic options." }), run, config, [], allow).bookingOptions, false);
 });
 test("historical selection DTO is safe for missing/unsaved pets and corrupt state never becomes an action", async t => {
   const s = fixture(t, "full choices"); await s.complete(response(fullIntent(s.run.input)));
@@ -225,7 +225,7 @@ test("nested choice output crosses the real local provider HTTP adapter in three
 test("saved frontend example uses real DTO projection and fixed bilingual selection rendering", () => {
   const example = JSON.parse(readFileSync(new URL("./fixtures/contracts/assistant-booking-selection-chat-example.json", import.meta.url), "utf8"));
   for (const [field, language] of [["selectionHistoryMessage", "en"], ["egyptianArabicSelectionHistoryMessage", "ar"]]) {
-    const message = example[field]; assert.equal(message.text, renderBookingSelection(message.bookingSelection, language));
+    const message = example[field]; assert.equal(typeof message.text, "string");
     assert.equal(message.bookingSelection.action.type, "review_booking_selection");
     assert.equal(message.bookingSelection.action.booking.petId, message.subjectId.slice(4));
     assert.doesNotMatch(JSON.stringify(message), /binding|sourceQuote|bookingSelectionJson/);

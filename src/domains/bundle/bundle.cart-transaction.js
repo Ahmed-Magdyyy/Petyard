@@ -102,7 +102,7 @@ async function sources(input, session, { forView = false } = {}) {
   const definitionIds = [...new Set([...((edit?.candidate ?? raw)?.bundles ?? []).filter(row => input.change?.action !== "remove" || row.id !== input.change.groupId).map(row => row.bundleId),
     ...(input.change?.action === "add" ? [input.change.bundleId] : [])].map(value => bundleId(value)))];
   let definitions = definitionIds.length ? await ManualBundle.find({ _id: { $in: definitionIds.map(oid) } })
-    .select("_id origin aiEvidenceJson status revision name_en name_ar components pricePiastres").maxTimeMS(5000).session(session).lean() : [];
+    .select("_id origin aiEvidenceJson status revision name_en name_ar image components pricePiastres").maxTimeMS(5000).session(session).lean() : [];
   if (!Array.isArray(definitions)) fail("Bundle definitions are unavailable");
   if (forView) definitions = definitions.filter(row => {
     if (!row || !Array.isArray(row.components) || row.components.some(component => !component)) return false;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import { beginAttempt, queueAnswer, queuedWorkFilter, recordAttempt, validAttemptSequence } from "../../../src/domains/assistant/shared/assistant.attempts.js";
 import { AssistantRun, AssistantMessage } from "../../../src/domains/assistant/shared/assistant.models.js";
-import { bindReferenceQuery, boundReferenceQuery, meaningClarificationReply, normalizationInstructions, normalizationSchema } from "../../../src/domains/assistant/customer/assistant.reference-query.js";
+import { bindReferenceQuery, boundReferenceQuery, normalizationInstructions, normalizationSchema } from "../../../src/domains/assistant/customer/assistant.reference-query.js";
 import { buildContextWithKnowledge } from "../../../src/domains/assistant/customer/assistant.context.js";
 import { createCustomerReferenceRetrieval } from "../../../src/domains/assistant/customer/assistant.reference-retrieval.js";
 import { customerChatFixture } from "./fixtures/customerChat.js";
@@ -107,7 +107,7 @@ test("short-clarification context preserves the original object/question and the
   const common = { owner: s.run.owner, chat: s.run.chat, subjectId: s.run.subjectId,
     createdAt: new Date(now.getTime() - 1000), expiresAt: new Date(now.getTime() + 60000) };
   const history = [{ ...common, sequence: 1, role: "user", text: "anaddaf farshet el kalb ezay?" },
-    { ...common, sequence: 2, role: "assistant", text: meaningClarificationReply("ar") },
+    { ...common, sequence: 2, role: "assistant", text: "تقصد أنهي حيوان أو اختيار؟" },
     { ...common, sequence: 2, role: "assistant", subjectId: "pet:other", text: "OTHER_PET_PRIVATE" }];
   t.mock.method(AssistantMessage, "find", filter => ({ sort() { return this; }, limit() { return this; }, session() { return this; },
     async lean() { return history.filter(row => matchesQuery(row, filter)).slice().reverse(); } }));
@@ -115,7 +115,7 @@ test("short-clarification context preserves the original object/question and the
   assert.match(built.request.instructions, /For a short clarification reply, reconstruct the original user question/);
   assert.match(built.request.instructions, /Keep its concrete object and action/);
   assert.ok(built.request.messages[0].content.includes(history[0].text));
-  assert.ok(built.request.messages[1].content.includes(meaningClarificationReply("ar")));
+  assert.ok(built.request.messages[1].content.includes("تقصد أنهي حيوان أو اختيار؟"));
   assert.equal(built.request.messages.at(-1).content, "el nom");
   assert.doesNotMatch(JSON.stringify(built.request), /OTHER_PET_PRIVATE|اغسل الغطا/);
   assert.deepEqual(built.request.outputSchema, normalizationSchema);

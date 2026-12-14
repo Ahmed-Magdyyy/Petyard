@@ -103,12 +103,12 @@ test("production policy contains no synthetic data and result validation protect
   const config = testConfig();
   const run = { input: "I prefer fish food for my cat.", subjectId: "pet:111111111111111111111111" };
   const result = (extras) => ({ finishReason: "completed", toolCalls: [], structured: structuredReply(extras) });
-  assert.match(validateResult(result({ scope: "identity", reply: "OpenAI gpt-6-luna" }), run, config, []).reply, /Petyard/);
+  assert.throws(() => validateResult(result({ scope: "identity", reply: "OpenAI gpt-6-luna" }), run, config, []), { code: "invalid_assistant_result" });
   for (const reply of ["A llama needs appropriate housing.", "Claude and Gemini are your pets' names.",
     "The Merck Veterinary Manual is a veterinary source.", "Royal Canin is a product brand."]) {
     assert.equal(validateResult(result({ reply }), run, config, []).reply, reply);
   }
-  assert.match(validateResult(result({ scope: "urgent" }), run, config, []).reply, /immediate veterinary/);
+  assert.match(validateResult(result({ scope: "urgent", reply: "This needs immediate veterinary attention." }), run, config, []).reply, /immediate veterinary/);
   const proposed = { memoryKey: "food_preference", memoryValue: run.input, memorySubjectId: run.subjectId, sourceQuote: run.input };
   assert.equal(validateResult(result(proposed), run, config, [run.subjectId]).memory.value, run.input);
   assert.equal(validateResult(result({ ...proposed, sourceQuote: "invented fact" }), run, config, [run.subjectId]).memory, null);

@@ -39,7 +39,7 @@ export const findBundleProducts = (ids, warehouseId) => ProductModel.find({ _id:
   { type: "VARIANT", variants: { $elemMatch: { warehouseStocks: { $elemMatch: { warehouse: warehouseId, quantity: { $gt: 0 } } } } } },
 ] } : {}) }).select("_id type isActive price name_en name_ar images warehouseStocks variants._id variants.price variants.images variants.options variants.warehouseStocks").maxTimeMS(5000).lean();
 
-const customerFields = "_id origin aiEvidenceJson status revision name_en name_ar components pricePiastres";
+const customerFields = "_id origin aiEvidenceJson status revision name_en name_ar image components pricePiastres";
 export const listPublishedBundles = (cursor, limit) => ManualBundle.find({ origin: { $in: ["manual", "ai"] }, status: "published", ...(cursor ? { _id: { $lt: cursor } } : {}) })
   .select(customerFields).sort({ _id: -1 }).limit(limit).maxTimeMS(5000).lean();
 export const findPublishedBundle = id => ManualBundle.findOne({ _id: id, origin: { $in: ["manual", "ai"] }, status: "published" })

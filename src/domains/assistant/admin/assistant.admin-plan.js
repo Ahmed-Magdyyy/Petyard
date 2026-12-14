@@ -2,7 +2,7 @@ import { cairoMonthPeriod } from "../../analytics/analytics.period.js";
 import { fields } from "../shared/assistant.validation.js";
 import { reject } from "../shared/assistant.errors.js";
 
-export const ADMIN_PLAN_VERSION = "petyard-admin-plan-v1";
+export const ADMIN_PLAN_VERSION = "petyard-admin-plan-v2";
 export const ADMIN_REPORT_LIMIT = 3;
 export const adminPlanValues = Object.freeze({
   tools: Object.freeze(["compare_order_months", "lowest_selling_products", "highest_selling_products"]),
@@ -13,12 +13,14 @@ export const adminPlanValues = Object.freeze({
 const { tools, outcomes, languages, clarifications } = adminPlanValues;
 const argumentKeys = ["month", "compareTo", "metric", "warehouse", "limit"];
 
-// One planning response; report execution and explanation belong to the backend.
+// One planning response. The model writes the message while report cards carry verified figures.
 export const adminPlanSchema = {
-  type: "object", additionalProperties: false, required: ["outcome", "language", "clarification", "reports"],
+  type: "object", additionalProperties: false, required: ["outcome", "language", "clarification", "reports", "reply", "unavailableReply"],
   properties: {
     outcome: { type: "string", enum: outcomes }, language: { type: "string", enum: languages },
     clarification: { type: "string", enum: clarifications },
+    reply: { type: "string" },
+    unavailableReply: { type: "string" },
     reports: { type: "array", maxItems: ADMIN_REPORT_LIMIT, items: {
       type: "object", additionalProperties: false, required: ["tool", "arguments"], properties: {
         tool: { type: "string", enum: tools }, arguments: {
@@ -43,9 +45,11 @@ export function validateAdminPlan(plan, { maxChars, allowedWarehouseIds = [] } =
       allowedWarehouseIds.some((id) => typeof id !== "string" || !/^[a-f\d]{24}$/i.test(id))) reject("admin_plan_configuration_required", 503);
   const warehouseIds = new Set(allowedWarehouseIds.map((id) => id.toLowerCase()));
   try {
-    exact(plan, ["outcome", "language", "clarification", "reports"]);
+    exact(plan, adminPlanSchema.required);
     if (!outcomes.includes(plan.outcome) || !languages.includes(plan.language) || !clarifications.includes(plan.clarification) ||
         !Array.isArray(plan.reports) || plan.reports.length > ADMIN_REPORT_LIMIT || JSON.stringify(plan).length > maxChars ||
+        typeof plan.reply !== "string" || !plan.reply.trim() || typeof plan.unavailableReply !== "string" ||
+        (plan.outcome === "reports" ? !plan.unavailableReply.trim() : Boolean(plan.unavailableReply.trim())) ||
         (plan.outcome === "reports" ? plan.reports.length === 0 : plan.reports.length !== 0) ||
         (plan.outcome === "clarify" ? plan.clarification === "none" : plan.clarification !== "none")) reject("invalid_admin_plan", 503);
     const seen = new Set();
@@ -73,6 +77,7 @@ export function validateAdminPlan(plan, { maxChars, allowedWarehouseIds = [] } =
       seen.add(key);
       return { tool: report.tool, arguments: args };
     });
-    return { outcome: plan.outcome, language: plan.language, clarification: plan.clarification, reports };
+    return { outcome: plan.outcome, language: plan.language, clarification: plan.clarification, reports,
+      reply: plan.reply.trim(), unavailableReply: plan.unavailableReply.trim() };
   } catch { reject("invalid_admin_plan", 503); }
 }

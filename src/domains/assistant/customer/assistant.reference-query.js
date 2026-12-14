@@ -35,12 +35,6 @@ Preserve whether an animal causes a result or a device works automatically; do n
 For a clear message, return ready and a complete faithful search wording in the language/script specified above.
 Return only the structured result, without explaining your reasoning.`;
 
-// A model can give advice even after returning unclear; publish no guessed interpretation on this path.
-export function meaningClarificationReply(language) {
-  return language === "ar" ? "ممكن توضح قصدك أكتر عشان ما أفهمش سؤالك غلط؟"
-    : "Could you clarify what you mean so I do not misunderstand your question?";
-}
-
 export function referencePreparationSchema(answerSchema) {
   return { type: "object", additionalProperties: false, properties: { answer: answerSchema,
     referenceAction: { type: "string", enum: ["none", "prepare", "clarify"] } }, required: ["answer", "referenceAction"] };

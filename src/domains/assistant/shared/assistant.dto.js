@@ -3,7 +3,7 @@ import { storedCatalogDto } from "../products/assistant.product-cards.js";
 import { cartActionsEnabled, bookingReadsEnabled, bookingActionsEnabled } from "./assistant.config.js";
 import { storedCheckoutDto } from "../customer/assistant.checkout-cards.js";
 import { storedBookingDto } from "../customer/assistant.booking-cards.js";
-import { buildBookingReviewCard, renderBookingReview } from "../customer/assistant.booking-review-cards.js";
+import { buildBookingReviewCard } from "../customer/assistant.booking-review-cards.js";
 import { selectionCard } from "../customer/assistant.booking-selection-chat.js";
 const date = (value) => value ? new Date(value).toISOString() : null;
 export const messageDto = (message) => {
@@ -18,7 +18,7 @@ export const messageDto = (message) => {
     role: message.role, text: message.text, subjectId: message.subjectId ?? null, createdAt: date(message.createdAt), expiresAt: date(message.expiresAt),
     ...(catalog ? { catalog } : {}), ...(checkout ? { checkout } : {}), ...(booking ? { booking } : {}),
     ...(selection ? { bookingSelection: selection } : {}),
-    ...(review ? { runId: null, kind: "booking_review", bookingReview: review, text: renderBookingReview(review, message.bookingReview.language) } : {}) };
+    ...(review ? { runId: null, kind: "booking_review", bookingReview: review, text: "" } : {}) };
 };
 export const runDto = (run) => ({ id: String(run._id), status: run.status, subjectId: run.subjectId ?? null,
   userSequence: run.userSequence, responseMessageId: run.responseMessage ? String(run.responseMessage) : null,

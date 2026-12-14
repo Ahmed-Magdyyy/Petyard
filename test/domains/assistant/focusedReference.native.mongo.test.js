@@ -38,7 +38,7 @@ test("isolated native focused reference stages and accounting", {
     const { initializeAssistantStore } = await import("../../../src/domains/assistant/shared/assistant.store.js");
     const { embeddingProfile } = await import("../../../src/domains/assistant/providers/openaiEmbeddings.js");
     const { subjectFromPet, subjectFingerprint } = await import("../../../src/domains/assistant/customer/assistant.context.js");
-    const { unwrapReferenceResult, meaningClarificationReply } = await import("../../../src/domains/assistant/customer/assistant.reference-query.js");
+    const { unwrapReferenceResult } = await import("../../../src/domains/assistant/customer/assistant.reference-query.js");
     const { testConfig, knownUsage, structuredReply } = await import("./fixtures/foundationPolicy.js");
     await db.createCollection("users"); await db.createCollection("pets");
     for (const model of [AssistantEmbeddingBatch, AssistantReference]) { await model.createCollection(); await model.createIndexes(); }
@@ -122,7 +122,8 @@ test("isolated native focused reference stages and accounting", {
     await t.test("native unclear publication stores a safe question without embeddings or memory", async () => {
       const f = await fixture("unclear", true); assert.equal((await f.process()).status, "completed");
       const dto = await getRun(f.owner, String(f.runId), config);
-      assert.equal(dto.run.code, "meaning_clarification_required"); assert.equal(dto.message.text, meaningClarificationReply("ar"));
+      assert.equal(dto.run.code, "meaning_clarification_required");
+      assert.equal(dto.message.text, f.result("answer").structured.outcomeReplies.clarify);
       assert.equal(f.chats, 3); assert.equal(f.embeddings, 0); assert.equal(await f.answers(), 1); await passed("unclear_publication");
     });
     await t.test("changed native context during normalization settles but withholds its result", async () => {

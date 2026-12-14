@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import { TOPIC_TAXONOMY_VERSION, topicKeys, summarizeTopics } from "../../../src/domains/assistant/reporting/assistant.topics.js";
-import { instructions, outputSchema, PROMPT_VERSION, validateResult } from "../../../src/domains/assistant/customer/assistant.policy.js";
+import { instructions, customerOutputSchema as outputSchema, PROMPT_VERSION, validateResult } from "../../../src/domains/assistant/customer/assistant.policy.js";
 import { AssistantRun } from "../../../src/domains/assistant/shared/assistant.models.js";
 import { runDto } from "../../../src/domains/assistant/shared/assistant.dto.js";
 import { usageReportPipeline, usageReportPeriod } from "../../../src/domains/assistant/reporting/assistant.reporting.js";
@@ -12,10 +12,10 @@ const config = testConfig();
 
 test("versioned topic observations share one bounded enum and cannot leak through the public run DTO", () => {
   assert.equal(config.promptVersion, PROMPT_VERSION);
-  assert.equal(PROMPT_VERSION, "petyard-focused-reference-catalog-v13");
+  assert.equal(PROMPT_VERSION, "petyard-focused-reference-catalog-v15");
   assert.ok(outputSchema.required.includes("primaryTopic"));
   assert.deepEqual(outputSchema.properties.primaryTopic.enum, topicKeys);
-  assert.equal(outputSchema.required.length, 21);
+  assert.equal(outputSchema.required.length, 22);
   const run = new AssistantRun({ owner: new mongoose.Types.ObjectId(), chat: new mongoose.Types.ObjectId(),
     key: "test-key", hash: "test-hash", status: "queued", contextVersion: 0, input: "hello", userSequence: 1, config: {},
     topic: { key: "nutrition", taxonomyVersion: TOPIC_TAXONOMY_VERSION } });

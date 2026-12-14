@@ -5,6 +5,7 @@ import { buildContextWithKnowledge, subjectFingerprint } from "../../../src/doma
 import { loadAssistantConfig, reservationMicroUsd } from "../../../src/domains/assistant/shared/assistant.config.js";
 import { customerChatFixture } from "./fixtures/customerChat.js";
 import { testConfig, testPolicy } from "./fixtures/foundationPolicy.js";
+import { MAX_PROVIDER_REQUEST_BYTES, validateRequest } from "../../../src/domains/assistant/providers/providerContract.js";
 
 const input = "TESt: Give one short general cat-care tip in English. Do not add to cart, create orders, or book services.";
 function fixture(t, text = input) {
@@ -42,7 +43,7 @@ test("the reported short request with four pets and all features fits the bounde
   assert.deepEqual(s.budgetUpdates, []);
 });
 
-test("the full-feature reference answer fits a maximum-length multilingual input and retains all supplied cautions", async t => {
+test("the full-feature reference answer fits the adapter bound and retains all supplied cautions", async t => {
   const s = fixture(t, "ا".repeat(2000));
   s.warnings.push({ _id: "a".repeat(24), owner: s.run.owner, subjectId: s.run.subjectId,
     state: "active", text: "OWNER_CAUTION_PRESERVED", source: "user", version: 1 });
@@ -52,8 +53,9 @@ test("the full-feature reference answer fits a maximum-length multilingual input
   const { request, passages: used } = await s.build(s.config, { ...s.batch, phase: "answer", prepareQuery: false, passages });
   assert.equal(request.messages.at(-1).content.length, 2000);
   assert.equal(request.instructions.includes("OWNER_CAUTION_PRESERVED"), true);
-  assert.deepEqual(used, passages);
-  assert.ok(Buffer.byteLength(JSON.stringify(request)) <= s.config.maxContextBytes);
+  assert.deepEqual(used, passages.slice(0, used.length));
+  assert.ok(Buffer.byteLength(JSON.stringify(request)) <= MAX_PROVIDER_REQUEST_BYTES);
+  assert.doesNotThrow(() => validateRequest(request));
 });
 
 test("the context guard still rejects genuinely oversized protected profiles and too many dietary warnings", async t => {

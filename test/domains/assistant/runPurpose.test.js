@@ -11,7 +11,7 @@ import { prepareRun, failPreparation, finishRun, knowledgeForRun, processAssista
 import { getHistory, getRun, submitMessage } from "../../../src/domains/assistant/customer/assistant.service.js";
 import { runDto } from "../../../src/domains/assistant/shared/assistant.dto.js";
 import { submission } from "../../../src/domains/assistant/shared/assistant.validation.js";
-import { outputSchema } from "../../../src/domains/assistant/customer/assistant.policy.js";
+import { customerOutputSchema as outputSchema } from "../../../src/domains/assistant/customer/assistant.policy.js";
 import { UserModel } from "../../../src/domains/user/user.model.js";
 import { PetModel } from "../../../src/domains/pet/pet.model.js";
 import { knownUsage, testConfig } from "./fixtures/foundationPolicy.js";

@@ -7,14 +7,14 @@ import { AssistantBudget, AssistantMessage } from "../../../src/domains/assistan
 import { messageDto } from "../../../src/domains/assistant/shared/assistant.dto.js";
 import { getHistory, getRun } from "../../../src/domains/assistant/customer/assistant.service.js";
 import { prepareCheckoutSummary, finishRun, processAssistantRun } from "../../../src/domains/assistant/customer/assistant.worker.service.js";
-import { buildCheckoutSnapshot, renderCheckoutResponse, storedCheckoutDto, CHECKOUT_MAX_BYTES } from "../../../src/domains/assistant/customer/assistant.checkout-cards.js";
+import { buildCheckoutSnapshot, storedCheckoutDto, CHECKOUT_MAX_BYTES } from "../../../src/domains/assistant/customer/assistant.checkout-cards.js";
 import { validateResult } from "../../../src/domains/assistant/customer/assistant.policy.js";
 import { customerChatFixture } from "./fixtures/customerChat.js";
 import { knownUsage, structuredReply, testPolicy } from "./fixtures/foundationPolicy.js";
 import { matchesQuery } from "./fixtures/matchesQuery.js";
 
 const W = "111111111111111111111111", C = "222222222222222222222222";
-const response = (extra = {}) => ({ structured: structuredReply({ scope: "petyard", checkoutSummary: "read", reply: "INVENTED paid order", ...extra }),
+const response = (extra = {}) => ({ structured: structuredReply({ scope: "petyard", checkoutSummary: "read", reply: extra.scope === "urgent" ? "Get immediate veterinary attention now." : "INVENTED paid order", ...extra, outcomeReplies: { results: extra.replyLanguage === "ar" ? "تقدير السلة ظاهر في الكارت." : "The cart estimate is in the card." } }),
   finishReason: "completed", toolCalls: [], serviceTier: "default", usage: knownUsage });
 const summary = (extra = {}) => ({ status: "summary", cartId: C, warehouseId: W, currency: "EGP", dataMode: "estimate",
   requiresCheckoutRefresh: true, couponState: "checkout_managed", cartChanged: false, addressComplete: true, isPrimeLocation: false,
@@ -80,6 +80,7 @@ test("disabled, missing-context, unknown usage, unsupported tier, urgent/health/
       if (mode === "unknown_usage") answer.usage = null;
       if (mode === "wrong_tier") answer.serviceTier = "unverified";
       if (["urgent", "health", "identity", "off_topic"].includes(mode)) answer.structured.scope = mode;
+      if (mode === "urgent") answer.structured.reply = "Get immediate veterinary attention now.";
       if (mode === "clarify") answer.structured.subjectAction = "clarify";
       if (mode === "switch") answer.structured.subjectAction = "create_unsaved";
       if (mode === "warning") answer.structured.dietaryWarningAction = "clarify";
@@ -153,7 +154,7 @@ test("authorized context advertises checkout only with the existing cart gate an
 test("the documented complete wire example matches the DTO and server text, with no required pet selection", async (t) => {
   const example = JSON.parse(await readFile(new URL("./fixtures/contracts/assistant-checkout-chat-example.json", import.meta.url), "utf8"));
   const message = example.completedRunResponse.data.message;
-  assert.equal(renderCheckoutResponse(message.checkout, "en"), message.text);
+assert.equal(typeof message.text, "string");
   assert.deepEqual(messageDto({ ...message, _id: message.id, run: message.runId, checkoutJson: JSON.stringify(message.checkout) }), message);
   const s = fixture(t); s.run.subjectId = null; s.run.subjectFingerprint = null; s.source.subjectId = null; s.prepared.run = { ...s.run };
   const answer = response(); await s.complete(answer, await s.prepare(answer));

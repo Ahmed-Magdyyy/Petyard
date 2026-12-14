@@ -4,33 +4,39 @@ import { expiry } from "../shared/assistant.config.js";
 import { reject } from "../shared/assistant.errors.js";
 import { subjectFingerprint } from "./assistant.context.js";
 
-function sourcedFact(value, quote, run, config) {
+function sourcedFact(value, quote, run, config, omitUnverified) {
   if (value === "" && quote === "") return null;
   if (!value || value !== value.trim() || value.length > 80 || !quote || quote.length > config.maxMessageChars ||
-      !run.input.includes(quote) || !quote.includes(value)) reject("invalid_subject_decision", 503);
+      !run.input.includes(quote) || !quote.includes(value)) {
+    if (omitUnverified) return null;
+    reject("invalid_subject_decision", 503);
+  }
   return { value, quote };
 }
 
 export function resolveSubjectDecision(data, run, subjects, fingerprints, config) {
-  // Urgent guidance is fixed and independent of a model's pet decision. Never wait for another call or persist proposed facts.
+  // These replies never wait for another call or change the current pet in response to model output.
   if (data.scope === "urgent") return { kind: "urgent" };
+  if (data.scope === "off_topic" || data.scope === "identity") return { kind: "publish" };
   const action = data.subjectAction;
   const id = data.resolvedSubjectId;
+  const petScope = ["pet_care", "petyard", "health"].includes(data.scope);
   if (!["keep", "select", "clarify", "create_unsaved", "update_unsaved"].includes(action)) reject("invalid_subject_decision", 503);
-  const facts = { name: sourcedFact(data.subjectName, data.subjectNameQuote, run, config),
-    species: sourcedFact(data.subjectSpecies, data.subjectSpeciesQuote, run, config) };
+  const create = action === "create_unsaved";
+  const facts = { name: sourcedFact(data.subjectName, data.subjectNameQuote, run, config, create),
+    species: sourcedFact(data.subjectSpecies, data.subjectSpeciesQuote, run, config, create) };
   const hasFacts = Boolean(facts.name || facts.species);
   if (["keep", "select", "clarify"].includes(action) && hasFacts) reject("invalid_subject_decision", 503);
   if (action === "clarify") {
     if (id) reject("invalid_subject_decision", 503);
-    return { kind: "clarify" };
+    return { kind: petScope ? "clarify" : "publish" };
   }
   if (action === "keep") {
     if (id && id !== run.subjectId) reject("invalid_subject_decision", 503);
     return { kind: "publish" };
   }
   let target;
-  if (action === "create_unsaved") {
+  if (create) {
     if (id) reject("invalid_subject_decision", 503);
   } else {
     target = subjects.find((subject) => subject.id === id);
@@ -38,19 +44,14 @@ export function resolveSubjectDecision(data, run, subjects, fingerprints, config
     if (fingerprints[id] !== subjectFingerprint(target)) reject("context_changed", 409);
     if (action === "update_unsaved" && (target.saved || !hasFacts)) reject("invalid_subject_decision", 503);
   }
-  if (!["pet_care", "petyard", "health"].includes(data.scope)) reject("invalid_subject_decision", 503);
-  const changesSubject = action === "create_unsaved" || id !== run.subjectId;
+  if (!petScope) reject("invalid_subject_decision", 503);
+  const changesSubject = create || id !== run.subjectId;
   const changesFacts = action === "update_unsaved" && (facts.name?.value !== undefined && facts.name.value !== target.name ||
     facts.species?.value !== undefined && facts.species.value !== target.species);
-  if (run.subjectExplicit && changesSubject) return { kind: "clarify" };
+  if (run.subjectExplicit && run.subjectId && changesSubject) return { kind: "clarify" };
   if (run.phase === "answer" && (changesSubject || changesFacts)) return { kind: "clarify" };
   if (!changesSubject && !changesFacts) return { kind: "publish" };
-  return { kind: "change", targetId: target?.id ?? null, create: action === "create_unsaved", facts };
-}
-
-export function subjectClarification(language) {
-  if (language === "ar" || language === "arabizi") return "أنهي حيوان المقصود؟ الاسم أو وصف بسيط كفاية، حتى لو ملوش ملف في بيتيارد.";
-  return "Which pet do you mean? You can tell me its name or describe it, even if it has no saved Petyard profile.";
+  return { kind: "change", targetId: target?.id ?? null, create, facts };
 }
 
 export async function bindRunSubject(run, chat, subjectId, session, { awaiting = false } = {}) {

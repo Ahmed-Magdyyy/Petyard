@@ -15,7 +15,7 @@ function manual(record) {
 function dto(record) {
   const row = manual(record);
   return { id: String(row._id), origin: row.origin, status: row.status, revision: row.revision,
-    name_en: row.name_en, name_ar: row.name_ar, desc_en: row.desc_en, desc_ar: row.desc_ar,
+    name_en: row.name_en, name_ar: row.name_ar, desc_en: row.desc_en, desc_ar: row.desc_ar, image: row.image ?? null,
     currency: "EGP", pricePiastres: row.pricePiastres, price: fromPiastres(row.pricePiastres),
     components: row.components.map(component => ({ productId: String(component.productId), productType: component.productType,
       variantId: component.variantId == null ? null : String(component.variantId), quantity: component.quantity })),

@@ -1,7 +1,7 @@
 import * as repository from "./bundle.repository.js";
 import { bundleId, bundleInputError, exactBundleFields } from "./bundle.draft-input.js";
 import { normalizeFixedBundleComponents } from "./bundle.components.js";
-import { buildBundleProductCard } from "./bundle.product-card.js";
+import { buildBundleProductCard, unavailableBundleImage } from "./bundle.product-card.js";
 import { isWarehouseOperational } from "../warehouse/warehouse.fulfillment.js";
 import { supportedBundleOrigin } from "./bundle.model.js";
 import { pickLocalizedField } from "../../shared/utils/i18n.js";
@@ -25,8 +25,8 @@ function request(query, listing) {
   return { warehouseId, language: query.language, limit, cursor: query.cursor === undefined ? null : bundleId(query.cursor) };
 }
 
-function eligibleDefinition(row) {
-  if (!row || !supportedBundleOrigin(row) || row.status !== "published" ||
+function eligibleDefinition(row, allowPaused = false) {
+  if (!row || !supportedBundleOrigin(row) || (row.status !== "published" && !(allowPaused && row.status === "paused")) ||
     !/^[a-f\d]{24}$/i.test(String(row._id)) || !Number.isSafeInteger(row.revision) || row.revision < 1 || !Array.isArray(row.components)) return null;
   try {
     return { ...row, components: normalizeFixedBundleComponents(row.components.map(component => ({ productId: String(component?.productId),
@@ -62,7 +62,7 @@ export function createBundleCatalogService(db = repository) {
     async list(_actor, query) {
       const input = request(query, true), warehouse = await warehouseFor(input.warehouseId);
       const rows = await db.listPublishedBundles(input.cursor, input.limit + 1);
-      const scanned = rows.slice(0, input.limit), eligible = scanned.map(eligibleDefinition).filter(Boolean);
+      const scanned = rows.slice(0, input.limit), eligible = scanned.map(row => eligibleDefinition(row)).filter(Boolean);
       const products = await productsFor(eligible, input.warehouseId);
       return { bundles: eligible.map(row => card(row, warehouse, products, input.language)).filter(Boolean),
         nextCursor: rows.length > input.limit ? bundleId(String(scanned[scanned.length - 1]._id)) : null };
@@ -82,16 +82,19 @@ export function createBundleCatalogService(db = repository) {
       const warehouse = await warehouseFor(bundleId(query.warehouse));
       const rows = await db.findCustomerBundlesByIds([...new Set(ids)]);
       const visible = rows.filter(row => supportedBundleOrigin(row) && ["published", "paused"].includes(row.status));
-      const eligible = visible.map(eligibleDefinition).filter(Boolean);
+      const eligible = visible.map(row => eligibleDefinition(row, true)).filter(Boolean);
       const products = await productsFor(eligible);
-      const cards = new Map(eligible.map(row => [String(row._id).toLowerCase(), card(row, warehouse, products, language, true)]));
+      const projections = new Map(eligible.map(row => [String(row._id).toLowerCase(), {
+        card: card(row, warehouse, products, language, true), row,
+      }]));
       const byId = new Map(visible.map(row => [String(row._id).toLowerCase(), row]));
       const unavailableName = language === "ar" ? "الباقة غير متاحة" : "Bundle unavailable";
       return ids.map(id => {
-        const row = byId.get(id), result = cards.get(id);
+        const row = byId.get(id), projection = projections.get(id), result = projection?.card;
         if (result) return { ...result, available: true, description: pickLocalizedField(row, "desc", language) };
         const reason = !row ? "not_found" : row.status === "paused" ? "paused" : "not_in_warehouse";
-        return { id, available: false, reason, name: (row && pickLocalizedField(row, "name", language)) || unavailableName, image: null };
+        return { id, available: false, reason, name: (row && pickLocalizedField(row, "name", language)) || unavailableName,
+          image: projection ? unavailableBundleImage(projection.row, products) : row?.image ?? null };
       });
     },
   };

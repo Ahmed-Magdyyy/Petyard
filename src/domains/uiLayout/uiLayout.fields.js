@@ -1,5 +1,7 @@
-import { isIP } from "node:net";
+import { isPublicHttpsUrl } from "../../shared/utils/publicHttpsUrl.js";
 import { OBJECT_ID, UUID, UI_LAYOUT_ACTION_TYPES, UI_LAYOUT_ENTITY_ACTION_TYPES } from "./uiLayout.constants.js";
+
+export { isPublicHttpsUrl };
 
 export function object(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value) &&
@@ -62,17 +64,6 @@ export function color(value, path, errors) {
   if (value !== undefined && (typeof value !== "string" || !/^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value))) {
     add(errors, path, "INVALID_COLOR", "Must be #RRGGBB or #AARRGGBB.");
   }
-}
-
-export function isPublicHttpsUrl(value) {
-  if (typeof value !== "string") return false;
-  try {
-    const url = new URL(value);
-    const host = url.hostname.toLowerCase();
-    return !(url.protocol !== "https:" || url.username || url.password || url.port ||
-      !host.includes(".") || host === "localhost" || host.endsWith(".local") || isIP(host) ||
-      /^(?:0|10|127|169\.254|172\.(?:1[6-9]|2\d|3[01])|192\.168)\./.test(host));
-  } catch { return false; }
 }
 
 export function safeHttpsUrl(value, path, errors, required = false) {

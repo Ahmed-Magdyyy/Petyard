@@ -1,15 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { resolveSubjectDecision, subjectClarification } from "../../../src/domains/assistant/customer/assistant.subjects.js";
+import { resolveSubjectDecision } from "../../../src/domains/assistant/customer/assistant.subjects.js";
 import { beginAttempt, queuedWorkFilter, queueAnswer, recordAttempt } from "../../../src/domains/assistant/shared/assistant.attempts.js";
-import { subjectFingerprint, buildContext } from "../../../src/domains/assistant/customer/assistant.context.js";
-import { validateResult, outputSchema } from "../../../src/domains/assistant/customer/assistant.policy.js";
+import { subjectFingerprint, buildContext, buildContextWithKnowledge } from "../../../src/domains/assistant/customer/assistant.context.js";
+import { validateResult, customerOutputSchema as outputSchema } from "../../../src/domains/assistant/customer/assistant.policy.js";
 import { settleCost } from "../../../src/domains/assistant/shared/assistant.store.js";
 import { AssistantBudget, AssistantDietaryWarning, AssistantMemory, AssistantMessage } from "../../../src/domains/assistant/shared/assistant.models.js";
 import { createOpenAIResponsesAdapter } from "../../../src/domains/assistant/providers/openaiResponses.js";
 import { testConfig, structuredReply, knownUsage } from "./fixtures/foundationPolicy.js";
 import { matchesQuery } from "./fixtures/matchesQuery.js";
+import { customerChatFixture } from "./fixtures/customerChat.js";
 
 const config = testConfig();
 const pets = [
@@ -26,14 +27,47 @@ test("structured subject decisions keep ordinary context, select owned pets, cla
   assert.deepEqual(decide({}), { kind: "publish" });
   assert.equal(decide({ subjectAction: "select", resolvedSubjectId: pets[1].id }).kind, "change");
   assert.equal(decide({ subjectAction: "select", resolvedSubjectId: pets[1].id }, run({ subjectExplicit: true })).kind, "clarify");
-  assert.equal(decide({ subjectAction: "create_unsaved" }, run({ subjectId: null, subjectExplicit: true })).kind, "clarify");
+  assert.equal(decide({ subjectAction: "create_unsaved", subjectName: "Roy", subjectNameQuote: "Roy" },
+    run({ subjectId: null, subjectExplicit: true })).kind, "change");
+  assert.equal(decide({ subjectAction: "select", resolvedSubjectId: pets[1].id },
+    run({ subjectId: null, subjectExplicit: true })).kind, "change");
   assert.equal(decide({ subjectAction: "clarify" }, run({ subjectId: null })).kind, "clarify");
   assert.throws(() => decide({ subjectAction: "select", resolvedSubjectId: "pet:333333333333333333333333" }), { code: "subject_not_found" });
   assert.throws(() => decide({ resolvedSubjectId: pets[1].id }), { code: "invalid_subject_decision" });
   assert.throws(() => decide({ subjectAction: "select", resolvedSubjectId: pets[1].id }, run(),
     pets.map((pet) => pet.id === pets[1].id ? { ...pet, species: "changed" } : pet)), { code: "context_changed" });
-  assert.match(subjectClarification("ar"), /أنهي حيوان المقصود/);
-  assert.match(subjectClarification("arabizi"), /أنهي حيوان المقصود/);
+});
+
+test("chat publishes the model's specific pet clarification rather than the same canned question", async (t) => {
+  const state = customerChatFixture(t, "جولدن وعمره سنتين");
+  const reply = "تمام، جولدن وعمره سنتين. تقصد روي ولا كلب تاني؟";
+  await state.finish(structuredReply({ subjectAction: "clarify", replyLanguage: "ar", reply }));
+  assert.equal(state.run.publicCode, "subject_clarification_required");
+  assert.equal(state.messages[0].text, reply);
+  assert.equal(state.chat.awaitingSubject, true);
+});
+
+test("a name or description can carry a shopping constraint from before the pet was selected", async (t) => {
+  const state = customerChatFixture(t, "روى");
+  const subject = { ...state.subject, name: "روي", species: "dog" };
+  Object.assign(state.run, { userSequence: 3, subjectExplicit: true });
+  const previous = { owner: state.run.owner, chat: state.run.chat, role: "user", subjectId: null, sequence: 2,
+    text: "رشحلي dry food 3 كيلو للكلب بتاعي", createdAt: new Date(), expiresAt: new Date(Date.now() + 60000) };
+  const otherPet = { ...previous, subjectId: pets[0].id, sequence: 1, text: "Cat food 1 kg" };
+  t.mock.method(AssistantMessage, "find", filter => ({ sort() { return this; }, limit() { return this; }, session() { return this; },
+    async lean() { return [previous, otherPet].filter(message => matchesQuery(message, filter)); } }));
+  const context = await buildContextWithKnowledge(state.run, state.chat, [subject], state.config, null);
+  assert.deepEqual(context.productSearchEvidence.map(entry => entry.text), [previous.text]);
+  const startedWithoutPet = { ...state.run, phase: "answer", subjectExplicit: false, input: "جولدن و عمره سنتين",
+    attempts: [{ phase: "resolve", subjectId: null }] };
+  const resolvedByModel = await buildContextWithKnowledge(startedWithoutPet, state.chat, [{ ...subject, saved: false }], state.config, null);
+  assert.deepEqual(resolvedByModel.productSearchEvidence.map(entry => entry.text), [previous.text]);
+  const switchedFromAnotherPet = { ...startedWithoutPet, attempts: [{ phase: "resolve", subjectId: otherPet.subjectId }] };
+  const switched = await buildContextWithKnowledge(switchedFromAnotherPet, state.chat, [subject], state.config, null);
+  assert.deepEqual(switched.productSearchEvidence, []);
+  state.run.input = "What else?";
+  const ordinary = await buildContextWithKnowledge(state.run, state.chat, [subject], state.config, null);
+  assert.deepEqual(ordinary.productSearchEvidence, []);
 });
 
 test("anonymous pet identity stays unknown until exact sourced facts update its existing ID; saved profiles cannot be edited", () => {
@@ -47,8 +81,13 @@ test("anonymous pet identity stays unknown until exact sourced facts update its 
   assert.equal(decide({}, current).kind, "publish", "short follow-up keeps the anonymous subject rather than creating another");
   assert.throws(() => decide({ subjectAction: "update_unsaved", resolvedSubjectId: pets[0].id,
     subjectName: "Bebo", subjectNameQuote: "Bebo" }, current), { code: "invalid_subject_decision" });
-  assert.throws(() => decide({ subjectAction: "create_unsaved", subjectSpecies: "cat", subjectSpeciesQuote: "he is a dog" }, current), { code: "invalid_subject_decision" });
-  assert.throws(() => decide({ subjectAction: "create_unsaved", subjectName: "Guessed", subjectNameQuote: "Guessed" }, current), { code: "invalid_subject_decision" });
+  assert.throws(() => decide({ subjectAction: "update_unsaved", resolvedSubjectId: pets[2].id, subjectSpecies: "cat", subjectSpeciesQuote: "he is a dog" }, current), { code: "invalid_subject_decision" });
+  const partial = decide({ subjectAction: "create_unsaved", subjectName: "روى", subjectNameQuote: "روى",
+    subjectSpecies: "الكلب", subjectSpeciesQuote: "الكلب بتاعي" }, run({ input: "روى، للكلب بتاعي", subjectId: null }));
+  assert.equal(partial.kind, "change");
+  assert.deepEqual(partial.facts, { name: { value: "روى", quote: "روى" }, species: null });
+  const guessed = decide({ subjectAction: "create_unsaved", subjectName: "Guessed", subjectNameQuote: "Guessed" }, current);
+  assert.deepEqual(guessed.facts, { name: null, species: null });
 });
 
 test("answer phase cannot switch or refine again; urgent guidance does not wait for pet resolution or persist facts", () => {
@@ -56,7 +95,7 @@ test("answer phase cannot switch or refine again; urgent guidance does not wait 
   assert.equal(decide({ subjectAction: "select", resolvedSubjectId: pets[0].id }, second).kind, "clarify");
   assert.equal(decide({ subjectAction: "create_unsaved" }, second).kind, "clarify");
   assert.throws(() => decide({ subjectAction: "select", resolvedSubjectId: "foreign-id" }, second), { code: "subject_not_found" });
-  const data = structuredReply({ scope: "urgent", subjectAction: "create_unsaved", subjectName: "Invented", subjectNameQuote: "invalid" });
+  const data = structuredReply({ scope: "urgent", reply: "Get immediate veterinary care.", subjectAction: "create_unsaved", subjectName: "Invented", subjectNameQuote: "invalid" });
   assert.deepEqual(resolveSubjectDecision(data, second, pets, fingerprints, config), { kind: "urgent" });
   const result = validateResult({ finishReason: "completed", toolCalls: [], structured: data }, second, config, pets.map((pet) => pet.id));
   assert.match(result.reply, /immediate veterinary/); assert.equal(result.memory, null);

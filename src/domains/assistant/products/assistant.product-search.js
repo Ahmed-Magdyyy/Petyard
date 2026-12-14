@@ -21,8 +21,8 @@ export function productSearchIntent(data, run, priorEvidence = []) {
         !option.sourceQuote.trim() || option.sourceQuote.length > 500 || !containsQuote(option.sourceQuote) || !option.sourceQuote.includes(option.value))) {
     reject("invalid_product_search", 503);
   }
-  return { query: search.query, subjectId: run.subjectId ?? null, needsSubject: search.action === "pet" && !run.subjectId,
-    healthContext: data.scope === "health" || data.primaryTopic === "health_symptoms",
+  const healthContext = data.scope === "health" || data.primaryTopic === "health_symptoms";
+  return { query: search.query, subjectId: run.subjectId ?? null, needsSubject: search.action === "pet" && !run.subjectId && healthContext, healthContext,
     filters: { minimumPackageWeightGrams: filters.minimumPackageWeightGrams, maximumPriceMinor: filters.maximumPriceMinor,
       options: structuredClone(filters.options) }, constrained };
 }

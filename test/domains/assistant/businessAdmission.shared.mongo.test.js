@@ -76,7 +76,8 @@ test(`shared DB real business admission and ${recoveryMode ? "interrupted report
   const transitioned = await AssistantRun.updateOne({ _id: ids.assistantruns[0], owner, status: "queued", phase: "plan" }, { $set: {
     phase: "reports", accounting: "settled", deadline: new Date(Date.now() + config.queueTimeoutMs),
     adminWarehouseIds: warehouse ? [warehouse] : [],
-    adminPlan: { version: ADMIN_PLAN_VERSION, outcome: reportMode ? "reports" : "clarify", language: "ar", clarification: reportMode ? "none" : "period", reports },
+    adminPlan: { version: ADMIN_PLAN_VERSION, outcome: reportMode ? "reports" : "clarify", language: "ar", clarification: reportMode ? "none" : "period", reports,
+      reply: reportMode ? "راجع الأرقام في كروت التقارير." : "تقصد أنهي شهر؟", unavailableReply: reportMode ? "التقرير مش متاح دلوقتي." : "" },
     attempts: [{ id: "synthetic-no-paid-planner", number: 1, phase: "plan", accounting: "settled", chargedMicroUsd: 0 }],
   } });
   assert.equal(transitioned.modifiedCount, 1);

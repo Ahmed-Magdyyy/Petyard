@@ -80,6 +80,7 @@ export const AssistantRun = make("AssistantRun", {
     outcome: { type: String, enum: adminPlanValues.outcomes, required: true },
     language: { type: String, enum: adminPlanValues.languages, required: true },
     clarification: { type: String, enum: adminPlanValues.clarifications, required: true },
+    reply: String, unavailableReply: String,
     reports: boundedReports(adminInvocation),
   }, { _id: false, strict: "throw" }), default: undefined },
   adminReports: boundedReports(new Schema({ ...adminCardHeader, arguments: { type: adminArguments, required: true },

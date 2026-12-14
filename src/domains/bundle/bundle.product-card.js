@@ -34,6 +34,20 @@ function image(product, sku) {
   return rows.find(row => row.isMain)?.url || rows[0]?.url || null;
 }
 
+export function unavailableBundleImage(bundle, products) {
+  if (bundle.image) return bundle.image;
+  for (const component of bundle.components) {
+    try {
+      const { product, sku } = exactSku(component, products);
+      const url = product.isActive === true ? image(product, sku) : null;
+      if (url) return url;
+    } catch (error) {
+      if (error.code !== "BUNDLE_COMPONENT_CHANGED") throw error;
+    }
+  }
+  return null;
+}
+
 // Customer projection only. Management's editable price is the fixed selling price.
 export function buildBundleProductCard({ bundle, warehouse, products, lang = "en", allowOutOfStock = false }) {
   if (!bundle || !supportedBundleOrigin(bundle) || bundle.status !== "published" || !isWarehouseOperational(warehouse)) return null;
@@ -54,7 +68,7 @@ export function buildBundleProductCard({ bundle, warehouse, products, lang = "en
   });
   return { id: String(bundle._id), slug: null, name: pickLocalizedField(bundle, "name", language), type: "BUNDLE", isActive: true,
     category: null, subcategory: null, brand: null, price: fromPiastres(original), discountedPrice: fromPiastres(bundle.pricePiastres),
-    promotion: null, stock: availability.availableBundles, inStock, image: included.find(row => row.image)?.image ?? null,
+    promotion: null, stock: availability.availableBundles, inStock, image: bundle.image ?? included.find(row => row.image)?.image ?? null,
     hasVariants: false, ratingAverage: 0, ratingCount: 0, currency: "EGP", warehouseId: availability.warehouseId,
     revision: bundle.revision, originalPricePiastres: original, sellingPricePiastres: bundle.pricePiastres, components: included };
 }

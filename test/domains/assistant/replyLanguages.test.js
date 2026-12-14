@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { instructions, outputSchema, validateResult, dietaryWarningClarification } from "../../../src/domains/assistant/customer/assistant.policy.js";
-import { subjectClarification } from "../../../src/domains/assistant/customer/assistant.subjects.js";
-import { renderCatalogResponse } from "../../../src/domains/assistant/products/assistant.product-cards.js";
+import { instructions, customerOutputSchema as outputSchema, replyForOutcome, validateResult } from "../../../src/domains/assistant/customer/assistant.policy.js";
 import { catalogIntentCases } from "./fixtures/catalogIntentCases.js";
 import { buildCatalogIntentRequest } from "./fixtures/catalogIntentRequest.js";
 import { testConfig, structuredReply } from "./fixtures/foundationPolicy.js";
@@ -22,43 +20,26 @@ test("English and Arabic are the only output languages while Arabizi inputs reta
   }
 });
 
-test("fixed safety and scope replies use the validated output language even when Arabizi input has no Arabic characters", () => {
-  const run = { input: "Milo mesh 2ader yetnaffas", subjectId: "pet:111111111111111111111111" };
-  const config = testConfig();
-  for (const scope of ["identity", "urgent", "off_topic"]) {
-    for (const replyLanguage of ["ar", "en"]) {
-      const result = { structured: structuredReply({ scope, replyLanguage }), finishReason: "completed", toolCalls: [] };
-      const reply = validateResult(result, run, config, []).reply;
-      assert.equal(/\p{Script=Arabic}/u.test(reply), replyLanguage === "ar", scope);
-      if (scope === "urgent") assert.match(reply, replyLanguage === "ar" ? /فورًا/ : /immediate/);
-    }
-  }
-  assert.throws(() => validateResult({ structured: structuredReply({ replyLanguage: "arabizi" }),
-    finishReason: "completed", toolCalls: [] }, run, config, []), { code: "invalid_structured_output" });
-});
-
-test("clarification and catalog helpers render Arabic for legacy Arabizi language arguments", () => {
-  for (const render of [subjectClarification, dietaryWarningClarification,
-    (language) => renderCatalogResponse({ status: "needs_subject" }, language)]) {
-    assert.equal(render("arabizi"), render("ar"));
-    assert.match(render("ar"), /\p{Script=Arabic}/u);
-    assert.doesNotMatch(render("en"), /\p{Script=Arabic}/u);
-  }
-});
-
-test("off-topic copy is friendly and urgent booking invitations preserve immediate-care priority", () => {
+test("keeps model-written scope replies in the user's language and rejects identity disclosure", () => {
   const run = { input: "A fictional question", subjectId: null }, config = testConfig();
-  const reply = (scope, replyLanguage, settings = config) => validateResult({ structured: structuredReply({ scope, replyLanguage }),
-    finishReason: "completed", toolCalls: [] }, run, settings, []).reply;
-  assert.match(reply("off_topic", "ar"), /^معلش/); assert.match(reply("off_topic", "en"), /^Sorry,/);
-  assert.match(reply("off_topic", "ar"), /منتجات وخدمات بيتيارد/);
-  for (const language of ["ar", "en"]) {
-    const urgent = reply("urgent", language, { ...config, bookingReadsEnabled: true, bookingActionsEnabled: true, bookingRetentionEnabled: true });
-    const invitation = language === "ar" ? "ولو في إسكندرية" : "If you're in Alexandria";
-    assert.ok(urgent.indexOf(invitation) > 0);
-    assert.match(urgent.split("\n\n")[0], language === "ar" ? /من غير انتظار الشات أو ميعاد حجز/ : /without waiting for chat or an appointment/);
-    assert.equal(reply("urgent", language).includes(invitation), false);
-  }
+  const result = (scope, replyLanguage, reply) => ({ structured: structuredReply({ scope, replyLanguage, reply }),
+    finishReason: "completed", toolCalls: [] });
+  for (const [scope, language, reply] of [
+    ["identity", "en", "I can help with your pets here in Petyard."],
+    ["urgent", "ar", "كلم أقرب طوارئ بيطرية دلوقتي."],
+    ["off_topic", "ar", "معنديش مواعيد مباريات، بس أقدر أساعدك تختار لعبة لكلبك."],
+    ["off_topic", "en", "I can't look up football scores, but I can help with pet care."],
+  ]) assert.equal(validateResult(result(scope, language, reply), run, config, []).reply, reply);
+  assert.throws(() => validateResult(result("identity", "en", "I'm G P T."), run, config, []), { code: "invalid_assistant_result" });
+  assert.throws(() => validateResult(result("urgent", "en", "Wait until tomorrow."), run, config, []), { code: "urgent_guidance_missing" });
+  assert.throws(() => validateResult(result("off_topic", "arabizi", "n/a"), run, config, []), { code: "invalid_structured_output" });
+});
+
+test("tool prose cannot publish a generated booking or order confirmation", () => {
+  assert.throws(() => replyForOutcome({ outcomeReplies: { results: "Your appointment is confirmed." } }, "results"),
+    { code: "invalid_assistant_result" });
+  assert.equal(replyForOutcome({ outcomeReplies: { results: "Review the selected branch before confirming." } }, "results"),
+    "Review the selected branch before confirming.");
 });
 
 test("an Arabic reply preserves the user's exact Arabizi evidence for memory", () => {

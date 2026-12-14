@@ -1,19 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validateSchema, validateObject } from "../../../src/domains/assistant/providers/providerContract.js";
-import { outputSchema } from "../../../src/domains/assistant/customer/assistant.policy.js";
+import { customerOutputSchema as outputSchema } from "../../../src/domains/assistant/customer/assistant.policy.js";
 import { adminPlanSchema } from "../../../src/domains/assistant/admin/assistant.admin-plan.js";
 import { structuredReply } from "./fixtures/foundationPolicy.js";
 
 const objectSchema = (properties) => ({ type: "object", additionalProperties: false, required: Object.keys(properties), properties });
-const validPlan = () => ({ outcome: "reports", language: "ar", clarification: "none", reports: [{
+const validPlan = () => ({ outcome: "reports", language: "ar", clarification: "none", reply: "راجع أرقام المقارنة في الكارت.", unavailableReply: "التقرير غير متاح دلوقتي.", reports: [{
   tool: "highest_selling_products", arguments: { month: "2026-09", compareTo: null, metric: "units", warehouse: null, limit: 5 },
 }] });
 const invalid = (schema) => assert.throws(() => validateSchema(schema), { code: "unsupported_schema", chargeExposure: "none" });
 
-test("the 21-field customer schema supports bounded typed intent; scalar-only native tools reject it explicitly", () => {
-  assert.equal(outputSchema.required.length, 21);
-  invalid(objectSchema(Object.fromEntries(Array.from({ length: 22 }, (_, index) => [`field${index}`, { type: "string" }]))));
+test("the customer schema supports bounded typed intent; scalar-only native tools reject it explicitly", () => {
+  assert.equal(outputSchema.required.length, 22);
+  invalid(objectSchema(Object.fromEntries(Array.from({ length: 23 }, (_, index) => [`field${index}`, { type: "string" }]))));
   assert.doesNotThrow(() => validateSchema(outputSchema));
   assert.throws(() => validateSchema(outputSchema, { flatOnly: true }), { code: "unsupported_schema" });
   const value = structuredReply();
@@ -110,8 +110,8 @@ test("schema work stays bounded by depth, node count and object width, including
   const cycle = objectSchema({ child: { type: "string" } }); cycle.properties.child = cycle;
   invalid(cycle);
   const leaves = (count) => Object.fromEntries(Array.from({ length: count }, (_, index) => [`field${index}`, { type: "string" }]));
-  assert.doesNotThrow(() => validateSchema(objectSchema(leaves(21))));
-  invalid(objectSchema(leaves(22)));
+  assert.doesNotThrow(() => validateSchema(objectSchema(leaves(22))));
+  invalid(objectSchema(leaves(23)));
   const hundredNodes = objectSchema({ a: objectSchema(leaves(20)), b: objectSchema(leaves(20)),
     c: objectSchema(leaves(20)), d: objectSchema(leaves(20)), e: objectSchema(leaves(14)) });
   assert.doesNotThrow(() => validateSchema(hundredNodes));

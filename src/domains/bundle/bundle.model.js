@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { isSafePiastres } from "../../shared/utils/money.js";
+import { isPublicHttpsUrl } from "../../shared/utils/publicHttpsUrl.js";
 
 const { Schema } = mongoose;
 const component = new Schema({
@@ -19,6 +20,7 @@ const schema = new Schema({
   name_ar: { type: String, default: "", trim: true, maxlength: 200 },
   desc_en: { type: String, default: "", trim: true, maxlength: 2000 },
   desc_ar: { type: String, default: "", trim: true, maxlength: 2000 },
+  image: { type: String, default: null, maxlength: 2048, validate: value => value === null || isPublicHttpsUrl(value) },
   components: { type: [component], required: true, validate: value => value.length > 0 },
   pricePiastres: { type: Number, required: true, validate: isSafePiastres },
   revision: { type: Number, required: true, default: 1, min: 1, validate: Number.isSafeInteger },

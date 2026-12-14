@@ -7,7 +7,7 @@ import { objectId } from "../shared/assistant.validation.js";
 import { reject } from "../shared/assistant.errors.js";
 import { access as assertBookingReadAccess } from "./assistant.booking-read-core.js";
 import { bookingStateFromRecords, getBookingProposalState } from "./assistant.booking-proposals.js";
-import { buildBookingReviewCard, renderBookingReview } from "./assistant.booking-review-cards.js";
+import { buildBookingReviewCard } from "./assistant.booking-review-cards.js";
 import { messageDto } from "../shared/assistant.dto.js";
 
 const reference = message => message.role === "assistant" && message.bookingReview &&
@@ -83,7 +83,7 @@ export async function bookingMessageDtos(messages, ownerValue, config) {
         const state = row.detailsRemovedAt && !receiptById.has(id) ? { proposal: { id, status: "removed" }, receipt: null }
           : bookingStateFromRecords(row, receiptById.get(id));
         const card = buildBookingReviewCard(state, { actionsAllowed: bookingActionsEnabled(config) });
-        dtos[index] = { ...dtos[index], bookingReview: card, text: renderBookingReview(card, message.bookingReview.language) };
+        dtos[index] = { ...dtos[index], bookingReview: card };
       } catch { /* A bad reference must not turn an unavailable review into a booking success. */ }
     }
     await assertBookingReadAccess(owner, config); return dtos;

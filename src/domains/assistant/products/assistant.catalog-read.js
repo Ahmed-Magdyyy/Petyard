@@ -105,13 +105,13 @@ async function appendBundleCards(result, patterns, warehouse, language, risk, co
   await requireBundleCatalogStore();
   const search = field => ({ $and: patterns.map(regex => ({ [field]: regex })) });
   const definitions = await ManualBundle.find({ origin: { $in: ["manual", "ai"] }, status: "published", $or: [search("name_en"), search("name_ar")] })
-    .select("_id origin aiEvidenceJson status revision name_en name_ar components pricePiastres").sort({ _id: 1 }).limit(candidateLimit).maxTimeMS(5000).lean();
+    .select("_id origin aiEvidenceJson status revision name_en name_ar image components pricePiastres").sort({ _id: 1 }).limit(candidateLimit).maxTimeMS(5000).lean();
   let semanticDefinitions = [];
   const bundleIds = [...new Set(semanticDescriptors.filter(row => row.kind === "bundle").map(row => row.sourceId))];
   if (bundleIds.length) {
     try {
       semanticDefinitions = await ManualBundle.find({ _id: { $in: bundleIds }, origin: { $in: ["manual", "ai"] }, status: "published" })
-        .select("_id origin aiEvidenceJson status revision name_en name_ar desc_en desc_ar components pricePiastres").maxTimeMS(5000).lean();
+        .select("_id origin aiEvidenceJson status revision name_en name_ar desc_en desc_ar image components pricePiastres").maxTimeMS(5000).lean();
     } catch { semanticDefinitions = []; }
   }
   const semanticById = new Map(semanticDescriptors.filter(row => row.kind === "bundle").map(row => [row.sourceId, row]));
@@ -147,7 +147,7 @@ async function appendBundleCards(result, patterns, warehouse, language, risk, co
 }
 
 // Internal read only: caller must authorize and bind pet/warning context, outside retryable financial transactions.
-export async function readAssistantCatalog(input, config, { semanticCandidates, signal } = {}) {
+export async function readAssistantCatalog(input, config, { semanticCandidates, signal, allowAlternatives = false } = {}) {
   requireEnabled(config); fields(input, ["query", "warehouseId", "language", "subject", "warnings", "filters"]);
   const query = text(input.query, 120);
   const filters = productFilters(input.filters);
@@ -202,6 +202,18 @@ export async function readAssistantCatalog(input, config, { semanticCandidates, 
     });
     result.unverifiedOfferCount = selected.reduce((sum, row) => sum + row.matching.unverifiedCount, 0);
     selected = selected.filter((row) => row.matching.matches.length);
+    if (allowAlternatives && !selected.length && filters.minimumPackageWeightGrams > 1) {
+      const weight = offer => offer.attributes.find(attribute => attribute.name === "weight")?.value ?? 0;
+      const smaller = { ...filters, minimumPackageWeightGrams: 1 };
+      selected = permitted.map(product => {
+        const matching = matchProductOffers(product, smaller, effective, promotions.get(String(product._id)) ?? null);
+        matching.matches = matching.matches.filter(offer => offer.inStock && weight(offer) < filters.minimumPackageWeightGrams)
+          .sort((a, b) => weight(b) - weight(a));
+        return { product, matching };
+      }).filter(row => row.matching.matches.length)
+        .sort((a, b) => weight(b.matching.matches[0]) - weight(a.matching.matches[0]));
+      if (selected.length) result.match = "smaller_package";
+    }
   }
   const stockedHere = (offer) => Array.isArray(offer.warehouseStocks) && offer.warehouseStocks.some((entry) =>
     String(entry.warehouse) === effective && Number.isFinite(entry.quantity) && entry.quantity > 0);
@@ -219,7 +231,7 @@ export async function readAssistantCatalog(input, config, { semanticCandidates, 
   const fullKeywordCards = result.products.length === cardLimit && result.products.every(card => keywordIds.has(card.id));
   const bundleOrdering = !filters && !fullKeywordCards ? await appendBundleCards(result, patterns, warehouse.effectiveWarehouse, input.language, risk, config,
     signal?.aborted ? [] : semantic) : { keywordIds: new Set(), ranks: new Map() };
-  if (semantic.length) {
+  if (semantic.length && result.match !== "smaller_package") {
     const priority = card => card.type === "BUNDLE" ? bundleOrdering.keywordIds.has(card.id) : keywordIds.has(card.id);
     const rank = card => card.type === "BUNDLE" ? bundleOrdering.ranks.get(card.id) : semanticRows.get(card.id)?.rank;
     result.products.sort((a, b) => Number(priority(b)) - Number(priority(a)) ||
